@@ -35,7 +35,8 @@ final class VideoStore {
             JSONArray values = new JSONArray(prefs.getString("videos_" + profile, "[]"));
             for (int i = 0; i < values.length(); i++) {
                 JSONObject item = values.getJSONObject(i);
-                result.add(new Video(item.getString("id"), item.optString("title", "Povolené video")));
+                result.add(new Video(item.getString("id"), item.optString("title", "Povolené video"), "",
+                        item.optString("category", "")));
             }
         } catch (JSONException ignored) { }
         return result;
@@ -72,6 +73,58 @@ final class VideoStore {
         List<Video> current = videos(profile);
         current.removeIf(video -> video.id.equals(id));
         save(profile, current);
+    }
+
+    List<Category> categories(String profile) {
+        List<Category> result = new ArrayList<>();
+        try {
+            JSONArray values = new JSONArray(prefs.getString("categories_" + profile, "[]"));
+            for (int i = 0; i < values.length(); i++) {
+                JSONObject item = values.getJSONObject(i);
+                result.add(new Category(item.getString("id"), item.getString("title")));
+            }
+        } catch (JSONException ignored) { }
+        return result;
+    }
+
+    synchronized String addCategory(String profile, String title) {
+        if (!validProfile(profile) || title == null || title.trim().isEmpty() || title.trim().length() > 60) return null;
+        List<Category> current = categories(profile);
+        String id = java.util.UUID.randomUUID().toString();
+        current.add(new Category(id, title.trim()));
+        saveCategories(profile, current);
+        return id;
+    }
+
+    synchronized boolean moveVideo(String profile, String videoId, String categoryId) {
+        if (!validProfile(profile)) return false;
+        if (!categoryId.isEmpty() && categories(profile).stream().noneMatch(value -> value.id.equals(categoryId))) return false;
+        List<Video> current = videos(profile);
+        boolean found = false;
+        List<Video> changed = new ArrayList<>();
+        for (Video video : current) {
+            if (video.id.equals(videoId)) { changed.add(new Video(video.id, video.title, video.channelId, categoryId)); found = true; }
+            else changed.add(video);
+        }
+        if (found) save(profile, changed);
+        return found;
+    }
+
+    synchronized boolean removeCategory(String profile, String categoryId) {
+        List<Category> current = categories(profile);
+        boolean removed = current.removeIf(category -> category.id.equals(categoryId));
+        if (!removed) return false;
+        saveCategories(profile, current);
+        List<Video> videos = videos(profile);
+        List<Video> changed = new ArrayList<>();
+        for (Video video : videos) changed.add(categoryId.equals(video.categoryId)
+                ? new Video(video.id, video.title, video.channelId, "") : video);
+        save(profile, changed);
+        return true;
+    }
+
+    private static boolean validProfile(String profile) {
+        return MATYSEK.equals(profile) || FILIPEK.equals(profile) || HUDBA.equals(profile);
     }
 
     synchronized boolean addChannel(String profile, String channelId, String title) {
@@ -126,10 +179,20 @@ final class VideoStore {
             try {
                 item.put("id", video.id);
                 item.put("title", video.title);
+                if (!video.categoryId.isEmpty()) item.put("category", video.categoryId);
                 values.put(item);
             } catch (JSONException ignored) { }
         }
         prefs.edit().putString("videos_" + profile, values.toString()).apply();
+    }
+
+    private void saveCategories(String profile, List<Category> categories) {
+        JSONArray values = new JSONArray();
+        for (Category category : categories) {
+            try { values.put(new JSONObject().put("id", category.id).put("title", category.title)); }
+            catch (JSONException ignored) { }
+        }
+        prefs.edit().putString("categories_" + profile, values.toString()).apply();
     }
 
     private void saveChannels(String profile, List<Channel> channels) {
@@ -192,10 +255,19 @@ final class VideoStore {
         final String id;
         final String title;
         final String channelId;
+        final String categoryId;
         Video(String id, String title) { this(id, title, ""); }
         Video(String id, String title, String channelId) {
-            this.id = id; this.title = title; this.channelId = channelId;
+            this(id, title, channelId, "");
         }
+        Video(String id, String title, String channelId, String categoryId) {
+            this.id = id; this.title = title; this.channelId = channelId; this.categoryId = categoryId;
+        }
+    }
+
+    static final class Category {
+        final String id, title;
+        Category(String id, String title) { this.id = id; this.title = title; }
     }
 
     static final class Channel {

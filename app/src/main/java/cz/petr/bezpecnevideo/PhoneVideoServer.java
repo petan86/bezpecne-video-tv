@@ -29,6 +29,9 @@ final class PhoneVideoServer implements AutoCloseable {
     interface Administration {
         JSONObject list() throws Exception;
         boolean remove(String profile, String type, String id);
+        default String createCategory(String profile, String title) { return null; }
+        default boolean moveVideo(String profile, String videoId, String categoryId) { return false; }
+        default boolean removeCategory(String profile, String categoryId) { return false; }
     }
     /** Resolves a channel link (/channel/UC…, /@handle…) to its id and name. */
     interface ChannelLookup { VideoStore.Channel find(String link) throws Exception; }
@@ -138,6 +141,24 @@ final class PhoneVideoServer implements AutoCloseable {
                     boolean removed = administration.remove(profile, type, id);
                     respond(client, removed ? 200 : 500, "application/json",
                             removed ? new JSONObject().put("ok", true).toString() : error("Odebrání se nepodařilo."));
+                } else if ("/api/category/create".equals(request.path)) {
+                    if (administration == null) { respond(client, 404, "application/json", error("Správa není dostupná.")); return; }
+                    String profile = data.optString("profile"), title = data.optString("title").trim();
+                    if (!validProfile(profile) || title.isEmpty() || title.length() > 60) { respond(client, 400, "application/json", error("Zadejte název kategorie (max. 60 znaků).")); return; }
+                    String id = administration.createCategory(profile, title);
+                    respond(client, id == null ? 500 : 200, "application/json", id == null ? error("Kategorii se nepodařilo vytvořit.") : new JSONObject().put("ok", true).put("id", id).toString());
+                } else if ("/api/category/move".equals(request.path)) {
+                    if (administration == null) { respond(client, 404, "application/json", error("Správa není dostupná.")); return; }
+                    String profile = data.optString("profile"), id = data.optString("id"), category = data.optString("category");
+                    if (!validProfile(profile) || !id.matches("[A-Za-z0-9_-]{11}") || (!category.isEmpty() && !category.matches("[0-9a-fA-F-]{36}"))) { respond(client, 400, "application/json", error("Neplatné přesunutí.")); return; }
+                    boolean moved = administration.moveVideo(profile, id, category);
+                    respond(client, moved ? 200 : 400, "application/json", moved ? new JSONObject().put("ok", true).toString() : error("Video se nepodařilo přesunout."));
+                } else if ("/api/category/remove".equals(request.path)) {
+                    if (administration == null) { respond(client, 404, "application/json", error("Správa není dostupná.")); return; }
+                    String profile = data.optString("profile"), id = data.optString("id");
+                    if (!validProfile(profile) || !id.matches("[0-9a-fA-F-]{36}")) { respond(client, 400, "application/json", error("Neplatná kategorie.")); return; }
+                    boolean removed = administration.removeCategory(profile, id);
+                    respond(client, removed ? 200 : 400, "application/json", removed ? new JSONObject().put("ok", true).toString() : error("Kategorii se nepodařilo odebrat."));
                 } else if ("/api/preview".equals(request.path)) {
                     String link = data.optString("url");
                     String id = VideoStore.extractVideoId(link);
@@ -193,6 +214,10 @@ final class PhoneVideoServer implements AutoCloseable {
     private static String error(String message) {
         try { return new JSONObject().put("error", message).toString(); }
         catch (Exception impossible) { return "{}"; }
+    }
+
+    private static boolean validProfile(String profile) {
+        return "matysek".equals(profile) || "filipek".equals(profile) || "hudba".equals(profile);
     }
 
     private void respond(Socket socket, int status, String type, String body) throws IOException {

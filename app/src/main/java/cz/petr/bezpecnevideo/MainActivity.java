@@ -173,7 +173,13 @@ public final class MainActivity extends Activity {
     }
 
     private void showLibrary() {
-        List<VideoStore.Video> videos = activeChannelFilter == null ? store.videos(activeProfile) : new ArrayList<>();
+        List<VideoStore.Video> videos = new ArrayList<>();
+        if (activeChannelFilter == null) videos.addAll(store.videos(activeProfile));
+        else if (activeChannelFilter.startsWith("category:")) {
+            String categoryId = activeChannelFilter.substring("category:".length());
+            for (VideoStore.Video video : store.videos(activeProfile))
+                if (categoryId.equals(video.categoryId)) videos.add(video);
+        }
         if (builtIn(activeProfile, CRUNCHLABS_CHANNEL)
                 && (activeChannelFilter == null || CRUNCHLABS_CHANNEL.equals(activeChannelFilter))) {
             boolean alreadyAdded = false;
@@ -248,7 +254,7 @@ public final class MainActivity extends Activity {
     }
 
     private boolean isChannelVisible(String channelId) {
-        return activeChannelFilter == null || activeChannelFilter.equals(channelId);
+        return activeChannelFilter == null || (!activeChannelFilter.startsWith("category:") && activeChannelFilter.equals(channelId));
     }
 
     private boolean isVideoAllowed(String profile, VideoStore.Video video) {
@@ -305,6 +311,10 @@ public final class MainActivity extends Activity {
         row.setOrientation(LinearLayout.HORIZONTAL);
         TextView all = categoryChip("Vše", activeChannelFilter == null, null);
         row.addView(all);
+        for (VideoStore.Category category : store.categories(activeProfile)) {
+            String filter = "category:" + category.id;
+            row.addView(categoryChip(category.title, filter.equals(activeChannelFilter), filter));
+        }
         String[][] chips = {{SLIVKI_CHANNEL, "Toto je Slivki"}, {CRUNCHLABS_CHANNEL, "CrunchLabs"},
                 {EVERY_BRICK_CHANNEL, "Every Brick"}, {PAW_PATROL_CZECH_CHANNEL, "Tlapková patrola – česky"},
                 {KIDIBLI_CHANNEL, "Kidibli"}};
@@ -801,6 +811,15 @@ public final class MainActivity extends Activity {
                         }
                         return true;
                     }
+                    @Override public String createCategory(String profile, String title) {
+                        return store.addCategory(profile, title);
+                    }
+                    @Override public boolean moveVideo(String profile, String videoId, String categoryId) {
+                        return store.moveVideo(profile, videoId, categoryId);
+                    }
+                    @Override public boolean removeCategory(String profile, String categoryId) {
+                        return store.removeCategory(profile, categoryId);
+                    }
                 }, -1, 32795, true)
                 .channels(ChannelIdentity::resolve, (profile, id, title) -> {
                     boolean saved = store.addChannel(profile, id, title);
@@ -831,12 +850,15 @@ public final class MainActivity extends Activity {
             for (String profile : new String[]{VideoStore.MATYSEK, VideoStore.FILIPEK, VideoStore.HUDBA}) {
                 JSONArray videos = new JSONArray(), channels = new JSONArray();
                 for (VideoStore.Video video : store.videos(profile))
-                    videos.put(new JSONObject().put("id", video.id).put("title", video.title));
+                    videos.put(new JSONObject().put("id", video.id).put("title", video.title).put("category", video.categoryId));
+                JSONArray categories = new JSONArray();
+                for (VideoStore.Category category : store.categories(profile))
+                    categories.put(new JSONObject().put("id", category.id).put("title", category.title));
                 for (String[] builtIn : builtInChannels(profile))
                     if (!store.isBuiltInRemoved(profile, builtIn[0])) channels.put(new JSONObject().put("id", builtIn[0]).put("title", builtIn[1]).put("builtin", true));
                 for (VideoStore.Channel channel : store.channels(profile))
                     channels.put(new JSONObject().put("id", channel.id).put("title", channel.title));
-                result.put(profile, new JSONObject().put("videos", videos).put("channels", channels));
+                result.put(profile, new JSONObject().put("videos", videos).put("channels", channels).put("categories", categories));
             }
         } catch (Exception ignored) { }
         return result;

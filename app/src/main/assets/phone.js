@@ -80,6 +80,15 @@ byId('another').addEventListener('click', () => {
 });
 function itemRow(profile, type, item) {
     const tile = document.createElement('div'); tile.className = 'tile';
+    if (type === 'video') {
+        tile.draggable = true;
+        tile.addEventListener('dragstart', event => {
+            event.dataTransfer.effectAllowed = 'move';
+            event.dataTransfer.setData('text/plain', item.id);
+            tile.classList.add('dragging');
+        });
+        tile.addEventListener('dragend', () => tile.classList.remove('dragging'));
+    }
     const name = item.title || item.id;
     let thumb;
     if (type === 'video' && /^[A-Za-z0-9_-]{11}$/.test(item.id)) {
@@ -108,6 +117,53 @@ function itemRow(profile, type, item) {
 }
 function subheading(text) { const h = document.createElement('h4'); h.textContent = text; return h; }
 function emptyNote(text) { const p = document.createElement('p'); p.className = 'empty'; p.textContent = text; return p; }
+function categoryColumn(profile, category, videos) {
+    const column = document.createElement('section'); column.className = 'category';
+    const header = document.createElement('div'); header.className = 'category-header';
+    const heading = document.createElement('h5'); heading.textContent = category?.title || 'Bez kategorie';
+    header.append(heading);
+    if (category) {
+        const remove = document.createElement('button'); remove.type = 'button'; remove.className = 'category-remove';
+        remove.textContent = '×'; remove.title = 'Smazat kategorii'; remove.setAttribute('aria-label', 'Smazat kategorii ' + category.title);
+        remove.addEventListener('click', async () => {
+            if (!confirm('Smazat kategorii „' + category.title + '“? Videa zůstanou povolená a přesunou se do „Bez kategorie“.')) return;
+            try { await api('/api/category/remove', {profile, id: category.id}); await loadManaged(); }
+            catch (error) { message(error.message, 'error'); }
+        });
+        header.append(remove);
+    }
+    const list = document.createElement('div'); list.className = 'profile-list category-videos';
+    if (!videos.length) list.append(emptyNote('Sem přetáhněte video.'));
+    for (const item of videos) list.append(itemRow(profile, 'video', item));
+    const acceptDrop = event => { event.preventDefault(); column.classList.add('drop-target'); if (event.dataTransfer) event.dataTransfer.dropEffect = 'move'; };
+    column.addEventListener('dragenter', acceptDrop); column.addEventListener('dragover', acceptDrop);
+    column.addEventListener('dragleave', event => { if (!column.contains(event.relatedTarget)) column.classList.remove('drop-target'); });
+    column.addEventListener('drop', async event => {
+        event.preventDefault(); column.classList.remove('drop-target');
+        const id = event.dataTransfer.getData('text/plain');
+        if (!/^[A-Za-z0-9_-]{11}$/.test(id)) return;
+        try { await api('/api/category/move', {profile, id, category: category?.id || ''}); await loadManaged(); }
+        catch (error) { message(error.message, 'error'); }
+    });
+    column.append(header, list); return column;
+}
+function categoryBoard(profile, categories, videos) {
+    const wrapper = document.createElement('div');
+    const toolbar = document.createElement('div'); toolbar.className = 'category-toolbar';
+    const add = document.createElement('button'); add.type = 'button'; add.className = 'add-category'; add.textContent = '+  Nová kategorie';
+    add.addEventListener('click', async () => {
+        const title = prompt('Název nové kategorie:');
+        if (!title || !title.trim()) return;
+        try { await api('/api/category/create', {profile, title: title.trim()}); await loadManaged(); }
+        catch (error) { message(error.message, 'error'); }
+    });
+    const help = document.createElement('span'); help.textContent = 'Videa přesouvejte přetažením myší.';
+    toolbar.append(add, help); wrapper.append(toolbar);
+    const board = document.createElement('div'); board.className = 'category-board';
+    for (const category of categories) board.append(categoryColumn(profile, category, videos.filter(video => video.category === category.id)));
+    board.append(categoryColumn(profile, null, videos.filter(video => !video.category || !categories.some(category => category.id === video.category))));
+    wrapper.append(board); return wrapper;
+}
 function channelCard(profile, item) {
     const card = document.createElement('div'); card.className = 'channel';
     const name = item.title || item.id;
@@ -141,17 +197,14 @@ async function loadManaged() {
         const data = await api('/api/list', {}); root.textContent = '';
         for (const [profile, name] of [['matysek', 'Matýsek'], ['filipek', 'Filípek'], ['hudba', 'Hudba']]) {
             const heading = document.createElement('h3'); heading.textContent = name; root.append(heading);
-            const channels = data[profile]?.channels || [], videos = data[profile]?.videos || [];
+            const channels = data[profile]?.channels || [], videos = data[profile]?.videos || [], categories = data[profile]?.categories || [];
             root.append(subheading('Povolené kanály (' + channels.length + ')'));
             const channelList = document.createElement('div'); channelList.className = 'channel-list';
             if (!channels.length) channelList.append(emptyNote('Žádné povolené kanály.'));
             for (const item of channels) channelList.append(channelCard(profile, item));
             root.append(channelList);
             root.append(subheading('Povolená videa (' + videos.length + ')'));
-            const list = document.createElement('div'); list.className = 'profile-list';
-            if (!videos.length) list.append(emptyNote('Žádná ručně povolená videa.'));
-            for (const item of videos) list.append(itemRow(profile, 'video', item));
-            root.append(list);
+            root.append(categoryBoard(profile, categories, videos));
         }
     } catch (error) { message(error.message, 'error'); }
     finally { byId('refresh').disabled = false; }

@@ -490,12 +490,25 @@ final class NativeYouTubePlayer extends FrameLayout {
         }
     }
 
-    /** Any remote key shows the Quality/Captions tiles again; they hide after 10 s without input. */
+    /** OK always toggles playback. Arrow keys reveal the less frequently used settings. */
     @Override public boolean dispatchKeyEvent(android.view.KeyEvent event) {
         int code = event.getKeyCode();
+        boolean confirm = code == android.view.KeyEvent.KEYCODE_DPAD_CENTER
+                || code == android.view.KeyEvent.KEYCODE_ENTER
+                || code == android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE;
+        if (player != null && confirm) {
+            if (event.getAction() == android.view.KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+                if (player.isPlaying()) player.pause(); else player.play();
+                hideActions();
+                playerView.showController();
+                postDelayed(() -> { if (player != null && player.isPlaying()) playerView.hideController(); },
+                        ACTIONS_HIDE_DELAY_MS);
+                updateKeepScreenOn();
+            }
+            return true;
+        }
         boolean navigation = code == android.view.KeyEvent.KEYCODE_DPAD_UP || code == android.view.KeyEvent.KEYCODE_DPAD_DOWN
-                || code == android.view.KeyEvent.KEYCODE_DPAD_LEFT || code == android.view.KeyEvent.KEYCODE_DPAD_RIGHT
-                || code == android.view.KeyEvent.KEYCODE_DPAD_CENTER || code == android.view.KeyEvent.KEYCODE_ENTER;
+                || code == android.view.KeyEvent.KEYCODE_DPAD_LEFT || code == android.view.KeyEvent.KEYCODE_DPAD_RIGHT;
         if (actions.getVisibility() != VISIBLE && player != null && navigation) {
             // First press only reveals the tiles, so it does not accidentally trigger an action.
             if (event.getAction() == android.view.KeyEvent.ACTION_DOWN) {
