@@ -130,6 +130,14 @@ public class PhoneVideoServerTest {
             assertTrue(saved.isEmpty());
         }
     }
+    @Test public void profilesCreatedOnTvAreAccepted() throws Exception {
+        List<String> saved = Collections.synchronizedList(new ArrayList<>());
+        try (PhoneVideoServer server = server(saved).profiles(profile -> "matysek".equals(profile) || "p0a1b2c3d4e5f".equals(profile))) {
+            assertTrue(post(server, "/api/add", "{\"id\":\"16LuvR2CARA\",\"profile\":\"p0a1b2c3d4e5f\",\"title\":\"Test\"}").startsWith("HTTP/1.1 200"));
+            assertTrue(post(server, "/api/add", "{\"id\":\"16LuvR2CARA\",\"profile\":\"hudba\",\"title\":\"Test\"}").startsWith("HTTP/1.1 400"));
+            assertEquals(Collections.singletonList("p0a1b2c3d4e5f:16LuvR2CARA:Test"), saved);
+        }
+    }
     @Test public void closingSessionRevokesAccess() throws Exception {
         PhoneVideoServer server = server(new ArrayList<>());
         server.close();

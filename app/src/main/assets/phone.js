@@ -10,6 +10,28 @@ try {
 } catch (_) { }
 history.replaceState(null, '', '/');
 let selectedId = null, selectedType = 'video';
+let profiles = [['matysek', 'Matýsek'], ['filipek', 'Filípek'], ['hudba', 'Hudba']];
+const names = {matysek: 'Matýskovi', filipek: 'Filípkovi', hudba: 'v Hudbě', both: 'Matýskovi i Filípkovi'};
+/** Rebuilds the recipient choice from the profiles the TV reports, keeping the current selection. */
+function showProfiles(list) {
+    if (!Array.isArray(list) || !list.length) return;
+    profiles = list.filter(item => /^[a-z0-9]{1,24}$/.test(item.id)).map(item => [item.id, (item.emoji ? item.emoji + ' ' : '') + item.name]);
+    for (const item of list) if (item.dative) names[item.id] = item.dative;
+    const box = byId('profileChoices');
+    if (!box) return;
+    const current = document.querySelector('input[name=profile]:checked')?.value;
+    box.textContent = '';
+    const options = profiles.slice();
+    if (options.some(([id]) => id === 'matysek') && options.some(([id]) => id === 'filipek')) options.push(['both', 'Matýskovi i Filípkovi']);
+    options.forEach(([id, label], index) => {
+        const wrapper = document.createElement('label');
+        const input = document.createElement('input'); input.type = 'radio'; input.name = 'profile'; input.value = id;
+        input.checked = current ? current === id : index === 0;
+        const text = document.createElement('span'); text.textContent = label;
+        wrapper.append(input, text); box.append(wrapper);
+    });
+    if (!document.querySelector('input[name=profile]:checked')) box.querySelector('input').checked = true;
+}
 function message(text, kind = '') { status.textContent = text; status.className = kind; }
 async function api(path, data) {
     const abort = new AbortController();
@@ -58,15 +80,14 @@ urlInput.addEventListener('input', () => { selectedId = null; preview.hidden = t
 byId('add').addEventListener('click', async () => {
     if (!selectedId) return;
     const profile = document.querySelector('input[name=profile]:checked').value;
-    const names = {matysek: 'Matýskovi', filipek: 'Filípkovi', hudba: 'v Hudbě', both: 'Matýskovi i Filípkovi'};
     byId('add').disabled = true; byId('previewButton').disabled = true; urlInput.disabled = true;
     byId('title').disabled = true; byId('recipients').disabled = true;
     message('Ukládám do TV…');
     try {
         await api('/api/add', {id: selectedId, type: selectedType, title: byId('title').value.trim(), profile});
         message(selectedType === 'channel'
-            ? '✓ Celý kanál je povolený ' + names[profile] + '.\nNa TV otevři znovu profil – videa z kanálu se načtou mezi ostatními.'
-            : '✓ Video je povolené ' + names[profile] + '.\nNa TV otevři znovu profil dítěte. Video najdeš v kategorii Vše.', 'success');
+            ? '✓ Celý kanál je povolený ' + (names[profile] || profile) + '.\nNa TV otevři znovu profil – videa z kanálu se načtou mezi ostatními.'
+            : '✓ Video je povolené ' + (names[profile] || profile) + '.\nNa TV otevři znovu profil dítěte. Video najdeš v kategorii Vše.', 'success');
         byId('another').hidden = false;
         loadManaged();
     } catch (error) {
@@ -195,7 +216,8 @@ async function loadManaged() {
     const root = byId('managed'); byId('refresh').disabled = true;
     try {
         const data = await api('/api/list', {}); root.textContent = '';
-        for (const [profile, name] of [['matysek', 'Matýsek'], ['filipek', 'Filípek'], ['hudba', 'Hudba']]) {
+        showProfiles(data.profiles);
+        for (const [profile, name] of profiles) {
             const heading = document.createElement('h3'); heading.textContent = name; root.append(heading);
             const channels = data[profile]?.channels || [], videos = data[profile]?.videos || [], categories = data[profile]?.categories || [];
             root.append(subheading('Povolené kanály (' + channels.length + ')'));

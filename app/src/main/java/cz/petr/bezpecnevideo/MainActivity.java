@@ -92,6 +92,7 @@ public final class MainActivity extends Activity {
     private View customView;
     private WebChromeClient.CustomViewCallback customViewCallback;
     private boolean searchChoiceOpen;
+    private boolean youtubeBrowser;
     private PhoneVideoServer phoneServer;
     private boolean phoneStopped;
     private final Runnable startLan = new Runnable() {
@@ -136,33 +137,47 @@ public final class MainActivity extends Activity {
     private void showProfilePicker() {
         currentGallery = null;
         activeProfile = null;
-        // Profile tiles only. Parent settings are managed from a PC; the TV parent area stays
-        // reachable by holding OK on any tile (still protected by the PIN).
+        // One tile per profile plus a PIN-protected parent tile. Holding OK on any tile also opens
+        // the parent area. Many profiles scroll horizontally.
         LinearLayout tiles = new LinearLayout(this);
         tiles.setOrientation(LinearLayout.HORIZONTAL);
         tiles.setGravity(Gravity.CENTER);
-        tiles.setBackgroundColor(DARK);
-        Button matysek = profileButton("🦊", "Matýsek", Color.rgb(54, 123, 245), VideoStore.MATYSEK);
-        Button filipek = profileButton("🐸", "Filípek", Color.rgb(34, 160, 107), VideoStore.FILIPEK);
-        Button hudba = profileButton("🎵", "Hudba", Color.rgb(142, 68, 210), VideoStore.HUDBA);
-        for (Button tile : new Button[]{matysek, filipek, hudba}) {
-            LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(dp(250), dp(230));
-            size.setMargins(dp(18), 0, dp(18), 0);
+        List<VideoStore.Profile> profiles = store.profiles();
+        int width = profiles.size() <= 3 ? 250 : 200, height = profiles.size() <= 3 ? 230 : 200;
+        Button first = null;
+        for (VideoStore.Profile profile : profiles) {
+            Button tile = profileButton(profile.emoji, profile.name, profile.color, profile.id);
+            if (first == null) first = tile;
+            LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(dp(width), dp(height));
+            size.setMargins(dp(14), 0, dp(14), 0);
             tiles.addView(tile, size);
         }
-        render(tiles);
-        matysek.requestFocus();
+        Button parent = profileButton("⚙", "Správce", Color.rgb(70, 74, 86), null);
+        parent.setTextSize(24);
+        parent.setContentDescription("Rodičovská správa – přidat video nebo profil");
+        parent.setOnClickListener(v -> requestPin(this::showParentArea));
+        LinearLayout.LayoutParams parentSize = new LinearLayout.LayoutParams(dp(150), dp(height));
+        parentSize.setMargins(dp(14), 0, dp(14), 0);
+        tiles.addView(parent, parentSize);
+        android.widget.HorizontalScrollView scroller = new android.widget.HorizontalScrollView(this);
+        scroller.setFillViewport(true);
+        scroller.setHorizontalScrollBarEnabled(false);
+        scroller.setBackgroundColor(DARK);
+        scroller.addView(tiles, new FrameLayout.LayoutParams(-2, -1));
+        render(scroller);
+        if (first != null) first.requestFocus();
         onProfilePicker = true;
         updater.checkQuietly(() -> onProfilePicker && !isFinishing());
     }
 
     private Button profileButton(String emoji, String name, int color, String profile) {
         Button button = button(emoji + "\n" + name, color);
-        button.setTextSize(34);
+        button.setTextSize(name.length() > 9 ? 24 : 34);
         button.setLineSpacing(dp(6), 1f);
         button.setOnClickListener(v -> { activeProfile = profile; activeChannelFilter = null; showLibrary(); });
         button.setOnLongClickListener(v -> { requestPin(this::showParentArea); return true; });
         button.setContentDescription("Otevřít profil " + name);
+        button.setMaxLines(3);
         button.setAllCaps(false);
         button.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         button.setPadding(dp(20), dp(12), dp(20), dp(12));
@@ -302,7 +317,9 @@ public final class MainActivity extends Activity {
         profile.setOnClickListener(v -> showProfilePicker());
         row.addView(playLogo, new LinearLayout.LayoutParams(dp(62), dp(42)));
         row.addView(appName, new LinearLayout.LayoutParams(0, dp(58), 1));
-        row.addView(profile, new LinearLayout.LayoutParams(dp(150), dp(48)));
+        profile.setMinWidth(dp(150));
+        profile.setPadding(dp(18), 0, dp(18), 0);
+        row.addView(profile, new LinearLayout.LayoutParams(-2, dp(48)));
         return row;
     }
 
@@ -648,7 +665,23 @@ public final class MainActivity extends Activity {
     private void showParentArea() {
         LinearLayout content = page();
         content.addView(header("Rodičovská správa", "Hotovo", v -> showProfilePicker()));
-        // Kept at the top so it is reachable without scrolling on the TV.
+        // The two everyday actions come first so they are reachable without scrolling on the TV.
+        LinearLayout main = new LinearLayout(this);
+        main.setOrientation(LinearLayout.HORIZONTAL);
+        Button browse = button("➕  Přidat video z YouTube", Color.rgb(230, 33, 23));
+        browse.setTextSize(21);
+        browse.setOnClickListener(v -> showYouTubeBrowser(null));
+        Button newProfile = button("👤  Nový profil", Color.rgb(54, 123, 245));
+        newProfile.setTextSize(21);
+        newProfile.setOnClickListener(v -> askNewProfile());
+        LinearLayout.LayoutParams browseSize = new LinearLayout.LayoutParams(0, dp(78), 2);
+        browseSize.setMargins(0, 0, dp(12), 0);
+        main.addView(browse, browseSize);
+        main.addView(newProfile, new LinearLayout.LayoutParams(0, dp(78), 1));
+        content.addView(main, wide());
+        content.addView(text("Otevře se YouTube: vyhledejte video, pusťte si ho a tlačítkem „Přidat do profilu“ ho povolte.",
+                14, Color.GRAY));
+        content.addView(space(14));
         Button update = button("⬇  Zkontrolovat a nainstalovat aktualizaci", Color.rgb(42, 106, 72));
         update.setOnClickListener(v -> new AppUpdater(this).checkAndInstall());
         content.addView(update, wide());
@@ -660,38 +693,29 @@ public final class MainActivity extends Activity {
         content.addView(phone, wide());
         content.addView(text("V prohlížeči na stejné síti lze videa přidávat, prohlížet a odebírat.", 15, Color.LTGRAY));
         content.addView(space(16));
-        content.addView(title("Přidat povolené video", 25));
-        content.addView(text("Vložte odkaz na YouTube video nebo celý kanál a vyberte, komu se zobrazí.", 16, Color.LTGRAY));
-        content.addView(space(12));
-        Button search = button("🔎  Vyhledat video přímo na YouTube", Color.rgb(230, 33, 23));
-        search.setOnClickListener(v -> askSearchText());
-        content.addView(search, wide());
-        content.addView(text("Stačí napsat název videa; odkaz není potřeba opisovat.", 13, Color.GRAY));
-        content.addView(space(14));
+        content.addView(title("Přidat video odkazem", 22));
+        content.addView(text("Vložte odkaz na YouTube video nebo celý kanál a pak vyberte profil.", 16, Color.LTGRAY));
         EditText url = input("Odkaz na YouTube video nebo kanál");
         EditText videoTitle = input("Název pro dítě");
         content.addView(url, wide());
         content.addView(videoTitle, wide());
-        LinearLayout actions = new LinearLayout(this);
-        actions.setOrientation(LinearLayout.HORIZONTAL);
-        Button addMatysek = button("Přidat Matýskovi", Color.rgb(54, 123, 245));
-        Button addFilipek = button("Přidat Filípkovi", Color.rgb(34, 160, 107));
-        Button addHudba = button("Přidat do Hudby", Color.rgb(142, 68, 210));
-        View.OnClickListener add = v -> {
-            String profile = v == addMatysek ? VideoStore.MATYSEK : v == addFilipek ? VideoStore.FILIPEK : VideoStore.HUDBA;
+        Button addLink = button("Přidat do profilu…", NAVY);
+        addLink.setOnClickListener(v -> {
             String link = url.getText().toString();
-            if (store.addVideo(profile, link, videoTitle.getText().toString())) {
-                Toast.makeText(this, "Video bylo povoleno", Toast.LENGTH_SHORT).show();
-                showParentArea();
-            } else if (ChannelIdentity.channelUrl(link) != null) {
-                addChannelFromLink(profile, link, videoTitle.getText().toString());
-            } else Toast.makeText(this, "Vložte odkaz na YouTube video nebo kanál", Toast.LENGTH_LONG).show();
-        };
-        addMatysek.setOnClickListener(add); addFilipek.setOnClickListener(add); addHudba.setOnClickListener(add);
-        actions.addView(addMatysek, new LinearLayout.LayoutParams(0, dp(58), 1));
-        actions.addView(addFilipek, new LinearLayout.LayoutParams(0, dp(58), 1));
-        actions.addView(addHudba, new LinearLayout.LayoutParams(0, dp(58), 1));
-        content.addView(actions, wide());
+            boolean video = VideoStore.extractVideoId(link) != null;
+            if (!video && ChannelIdentity.channelUrl(link) == null) {
+                Toast.makeText(this, "Vložte odkaz na YouTube video nebo kanál", Toast.LENGTH_LONG).show();
+                return;
+            }
+            chooseProfile(video ? "Komu povolit video?" : "Komu povolit celý kanál?", profile -> {
+                if (!video) { addChannelFromLink(profile, link, videoTitle.getText().toString()); return; }
+                if (store.addVideo(profile, link, videoTitle.getText().toString())) {
+                    Toast.makeText(this, "Video bylo povoleno " + profileDative(profile), Toast.LENGTH_SHORT).show();
+                    showParentArea();
+                }
+            }, null);
+        });
+        content.addView(addLink, wide());
         content.addView(space(28));
         Button archive = button("Celý archiv kanálů – nastavit API klíč", NAVY);
         archive.setOnClickListener(v -> configureCatalog());
@@ -704,32 +728,59 @@ public final class MainActivity extends Activity {
         content.addView(text("Přihlášení probíhá přímo na stránce YouTube. Aplikace heslo neukládá.", 13, Color.GRAY));
         content.addView(space(26));
         content.addView(title("Povolený obsah", 24));
-        addManagementList(content, VideoStore.MATYSEK, "Matýsek");
-        addManagementList(content, VideoStore.FILIPEK, "Filípek");
-        addManagementList(content, VideoStore.HUDBA, "Hudba");
+        for (VideoStore.Profile profile : store.profiles()) addManagementList(content, profile);
         content.addView(space(18));
         Button pin = button("Změnit rodičovský PIN", NAVY);
         pin.setOnClickListener(v -> changePin());
         content.addView(pin, wide());
         render(scroll(content));
+        browse.requestFocus();
+    }
+
+    private void askNewProfile() {
+        EditText name = input("Jméno (např. Anička)");
+        name.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(30)});
+        new AlertDialog.Builder(this).setTitle("Nový profil").setView(name)
+                .setPositiveButton("Další", (dialog, which) -> {
+                    String value = name.getText().toString().trim();
+                    if (value.isEmpty()) { Toast.makeText(this, "Zadejte jméno profilu", Toast.LENGTH_LONG).show(); return; }
+                    for (VideoStore.Profile existing : store.profiles())
+                        if (existing.name.equalsIgnoreCase(value)) {
+                            Toast.makeText(this, "Profil „" + existing.name + "“ už existuje", Toast.LENGTH_LONG).show();
+                            return;
+                        }
+                    askProfileEmoji(value);
+                }).setNegativeButton("Zrušit", null).show();
+    }
+
+    private void askProfileEmoji(String name) {
+        String[] labels = new String[VideoStore.PROFILE_EMOJI.length];
+        for (int i = 0; i < labels.length; i++) labels[i] = VideoStore.PROFILE_EMOJI[i] + "   " + name;
+        new AlertDialog.Builder(this).setTitle("Vyberte obrázek profilu")
+                .setItems(labels, (dialog, which) -> {
+                    String id = store.addProfile(name, VideoStore.PROFILE_EMOJI[which]);
+                    if (id == null) { Toast.makeText(this, "Profil se nepodařilo vytvořit", Toast.LENGTH_LONG).show(); return; }
+                    Toast.makeText(this, "Profil „" + name + "“ je vytvořený. Teď mu přidejte videa.", Toast.LENGTH_LONG).show();
+                    showParentArea();
+                }).setNegativeButton("Zrušit", null).show();
+    }
+
+    /** Lets the parent pick one profile; {@code cancelled} runs when the dialog is dismissed without a choice. */
+    private void chooseProfile(String title, java.util.function.Consumer<String> chosen, Runnable cancelled) {
+        List<VideoStore.Profile> profiles = store.profiles();
+        String[] labels = new String[profiles.size()];
+        for (int i = 0; i < labels.length; i++) labels[i] = profiles.get(i).emoji + "   " + profiles.get(i).name;
+        boolean[] picked = {false};
+        new AlertDialog.Builder(this).setTitle(title)
+                .setItems(labels, (dialog, which) -> { picked[0] = true; chosen.accept(profiles.get(which).id); })
+                .setNegativeButton("Zrušit", null)
+                .setOnDismissListener(dialog -> { if (!picked[0] && cancelled != null) cancelled.run(); })
+                .show();
     }
 
     private String installedVersion() {
         try { return getPackageManager().getPackageInfo(getPackageName(), 0).versionName; }
         catch (Exception ignored) { return "?"; }
-    }
-
-    private void askSearchText() {
-        EditText query = input("Co chcete na YouTube najít?");
-        new AlertDialog.Builder(this)
-                .setTitle("Vyhledat video")
-                .setView(query)
-                .setPositiveButton("Vyhledat", (dialog, which) -> {
-                    String value = query.getText().toString().trim();
-                    if (!value.isEmpty()) showYouTubeSearch(value);
-                })
-                .setNegativeButton("Zrušit", null)
-                .show();
     }
 
     private void showPhoneAdd() {
@@ -828,7 +879,8 @@ public final class MainActivity extends Activity {
                                 + profileDative(profile) + ": " + title);
                     });
                     return saved;
-                });
+                })
+                .profiles(store::validProfile);
         return phoneServer;
     }
 
@@ -847,7 +899,13 @@ public final class MainActivity extends Activity {
     private JSONObject remoteParentList() {
         JSONObject result = new JSONObject();
         try {
-            for (String profile : new String[]{VideoStore.MATYSEK, VideoStore.FILIPEK, VideoStore.HUDBA}) {
+            JSONArray profiles = new JSONArray();
+            for (VideoStore.Profile meta : store.profiles())
+                profiles.put(new JSONObject().put("id", meta.id).put("name", meta.name).put("emoji", meta.emoji)
+                        .put("dative", meta.dative()));
+            result.put("profiles", profiles);
+            for (VideoStore.Profile meta : store.profiles()) {
+                String profile = meta.id;
                 JSONArray videos = new JSONArray(), channels = new JSONArray();
                 for (VideoStore.Video video : store.videos(profile))
                     videos.put(new JSONObject().put("id", video.id).put("title", video.title).put("category", video.categoryId));
@@ -893,109 +951,160 @@ public final class MainActivity extends Activity {
                 }).setNegativeButton("Zrušit", null).show();
     }
 
+    /**
+     * Parent-only YouTube browser: the parent searches and watches normally; a floating
+     * "Přidat do profilu" button on video and channel pages allows the item for a chosen profile.
+     */
     @SuppressLint("SetJavaScriptEnabled")
-    private void showYouTubeSearch(String query) {
+    private void showYouTubeBrowser(String query) {
         searchChoiceOpen = false;
+        youtubeBrowser = true;
         webView = configuredWebView();
         webView.addJavascriptInterface(new ParentSearchBridge(), "BezpecneVideo");
         webView.setWebViewClient(new WebViewClient() {
             @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
-                return handleSearchNavigation(request.getUrl().toString(), view.getTitle());
+                String scheme = request.getUrl().getScheme();
+                // Never hand links to other apps (intent://, vnd.youtube://): stay inside the parent browser.
+                return !("https".equals(scheme) || "http".equals(scheme));
             }
-            @Override public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
-                if (handleSearchNavigation(url, view.getTitle())) view.stopLoading();
-            }
-            @Override public void doUpdateVisitedHistory(WebView view, String url, boolean isReload) {
-                handleSearchNavigation(url, view.getTitle());
-            }
-            @Override public void onPageFinished(WebView view, String url) {
-                injectTvSelection(view);
-            }
+            @Override public void onPageFinished(WebView view, String url) { injectBrowserTools(view); }
+            @Override public void doUpdateVisitedHistory(WebView view, String url, boolean isReload) { injectBrowserTools(view); }
         });
-        String encoded = Uri.encode(query);
-        webView.loadUrl("https://m.youtube.com/results?search_query=" + encoded);
+        webView.loadUrl(query == null || query.trim().isEmpty() ? "https://m.youtube.com/"
+                : "https://m.youtube.com/results?search_query=" + Uri.encode(query.trim()));
+        LinearLayout bar = new LinearLayout(this);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setBackgroundColor(DARK);
+        bar.setPadding(dp(14), 0, dp(14), 0);
+        TextView label = title("YouTube – správce", 19);
+        Button search = button("🔎  Hledat", NAVY);
+        search.setOnClickListener(v -> askSearchText());
+        Button add = button("➕  Přidat do profilu", Color.rgb(230, 33, 23));
+        add.setOnClickListener(v -> { if (webView != null) addFromBrowser(webView.getUrl(), webView.getTitle()); });
+        Button back = button("Hotovo", NAVY);
+        back.setOnClickListener(v -> closeSearch());
+        bar.addView(label, new LinearLayout.LayoutParams(0, dp(58), 1));
+        bar.addView(search, new LinearLayout.LayoutParams(dp(140), dp(48)));
+        bar.addView(add, new LinearLayout.LayoutParams(dp(230), dp(48)));
+        bar.addView(back, new LinearLayout.LayoutParams(dp(110), dp(48)));
         LinearLayout shell = new LinearLayout(this);
         shell.setOrientation(LinearLayout.VERTICAL);
         shell.setBackgroundColor(Color.WHITE);
-        shell.addView(header("Šipkami označte video a stiskněte OK", "Zpět", v -> closeSearch()), new LinearLayout.LayoutParams(-1, dp(64)));
+        shell.addView(bar, new LinearLayout.LayoutParams(-1, dp(64)));
         shell.addView(webView, new LinearLayout.LayoutParams(-1, 0, 1));
         render(shell);
         webView.requestFocus();
+        if (query == null) askSearchText();
     }
 
-    private void injectTvSelection(WebView view) {
+    private void askSearchText() {
+        EditText query = input("Co chcete na YouTube najít?");
+        query.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("Vyhledat na YouTube")
+                .setView(query)
+                .setPositiveButton("Vyhledat", (d, which) -> searchYouTube(query.getText().toString()))
+                .setNegativeButton("Zrušit", null)
+                .create();
+        query.setOnEditorActionListener((v, action, event) -> {
+            searchYouTube(query.getText().toString());
+            dialog.dismiss();
+            return true;
+        });
+        dialog.show();
+    }
+
+    private void searchYouTube(String text) {
+        String value = text.trim();
+        if (value.isEmpty()) return;
+        if (youtubeBrowser && webView != null) {
+            webView.loadUrl("https://m.youtube.com/results?search_query=" + Uri.encode(value));
+            webView.requestFocus();
+        } else showYouTubeBrowser(value);
+    }
+
+    /** Floating, D-pad focusable buttons inside the YouTube page. Installed once per document; follows SPA navigation. */
+    private void injectBrowserTools(WebView view) {
         String script = "(function(){" +
-                "if(window.__bezpecneVideoInstalled)return;window.__bezpecneVideoInstalled=true;" +
-                "var style=document.createElement('style');" +
-                "style.textContent='a[data-bv-selectable=true]{display:block!important} a[data-bv-selectable=true]:focus{outline:7px solid #FCA311!important;outline-offset:3px!important;background:#FFF0C7!important;border-radius:8px!important}';" +
-                "document.head.appendChild(style);" +
-                "function label(a){var n=a.querySelector(\"#video-title,yt-formatted-string,h3,[aria-label]\");return ((n&&(n.textContent||n.getAttribute('aria-label')))||a.textContent||'Povolené video').trim().substring(0,180);}" +
-                "function bind(){document.querySelectorAll('a[href]').forEach(function(a){" +
-                "var h=a.getAttribute('href')||'';var video=h.indexOf('/watch')>=0&&h.indexOf('v=')>=0;var channel=h.indexOf('/channel/UC')>=0||h.indexOf('/@')===0;" +
-                "if((!video&&!channel)||a.dataset.bvBound)return;a.dataset.bvBound='1';a.dataset.bvSelectable='true';a.tabIndex=0;" +
-                "a.addEventListener('click',function(e){var u=new URL(a.href,location.href);" +
-                "if(video){var id=u.searchParams.get('v');if(id){e.preventDefault();e.stopImmediatePropagation();BezpecneVideo.video(id,label(a));}}" +
-                "else{e.preventDefault();e.stopImmediatePropagation();BezpecneVideo.channel(u.href,label(a));}},true);" +
-                "});}" +
-                "bind();new MutationObserver(bind).observe(document.documentElement,{childList:true,subtree:true});" +
-                "setTimeout(function(){var first=document.querySelector('a[data-bv-selectable=true]');if(first)first.focus();},900);" +
+                "if(window.__bvTools||!document.body)return;window.__bvTools=true;" +
+                "var css=document.createElement('style');" +
+                "css.textContent='a[data-bv]:focus,#bv-bar button:focus{outline:6px solid #FCA311!important;outline-offset:2px!important;background-color:#FFF0C7}'+" +
+                "'#bv-bar{position:fixed;right:18px;bottom:18px;z-index:2147483647;display:flex;gap:12px}'+" +
+                "'#bv-bar button{font:bold 22px sans-serif;border:0;border-radius:14px;padding:16px 24px;color:#fff;background:#14213D;box-shadow:0 4px 16px rgba(0,0,0,.5)}'+" +
+                "'#bv-bar #bv-add{background:#E62117}#bv-bar button:focus{color:#000}';" +
+                "(document.head||document.documentElement).appendChild(css);" +
+                "var bar=document.createElement('div');bar.id='bv-bar';" +
+                "var add=document.createElement('button');add.id='bv-add';add.style.display='none';" +
+                "add.addEventListener('click',function(e){e.preventDefault();e.stopPropagation();BezpecneVideo.add(location.href,document.title);},true);" +
+                "var find=document.createElement('button');find.textContent='🔎 Hledat';" +
+                "find.addEventListener('click',function(e){e.preventDefault();e.stopPropagation();BezpecneVideo.search();},true);" +
+                "bar.appendChild(add);bar.appendChild(find);document.body.appendChild(bar);" +
+                "function kind(){var p=location.pathname;" +
+                "if((p==='/watch'&&/[?&]v=/.test(location.search))||p.indexOf('/shorts/')===0)return 'video';" +
+                "if(p.indexOf('/@')===0||p.indexOf('/channel/UC')===0)return 'channel';return '';}" +
+                "var last='';" +
+                "function update(){" +
+                "document.querySelectorAll('a[href]').forEach(function(a){if(a.dataset.bv)return;var h=a.getAttribute('href')||'';" +
+                "if(h.indexOf('/watch')>=0||h.indexOf('/shorts/')>=0||h.indexOf('/channel/UC')>=0||h.indexOf('/@')===0){a.dataset.bv='1';a.tabIndex=0;}});" +
+                "if(!bar.isConnected)document.body.appendChild(bar);" +
+                "if(location.href===last)return;last=location.href;var k=kind();" +
+                "add.style.display=k?'':'none';add.textContent=k==='channel'?'➕ Povolit celý kanál':'➕ Přidat do profilu';" +
+                "setTimeout(function(){if(k)add.focus();else{var first=document.querySelector('a[data-bv]');(first||find).focus();}},k?500:1200);}" +
+                "update();setInterval(update,700);" +
                 "})();";
         view.evaluateJavascript(script, null);
     }
 
     private final class ParentSearchBridge {
-        @JavascriptInterface public void video(String videoId, String title) {
-            runOnUiThread(() -> {
-                if (searchChoiceOpen) return;
-                searchChoiceOpen = true;
-                approveSearchResult(videoId, cleanYouTubeTitle(title));
-            });
+        @JavascriptInterface public void search() {
+            runOnUiThread(() -> { if (youtubeBrowser && !searchChoiceOpen) askSearchText(); });
         }
 
-        @JavascriptInterface public void channel(String url, String title) {
-            runOnUiThread(() -> {
-                if (searchChoiceOpen) return;
-                searchChoiceOpen = true;
-                resolveAndApproveChannel(url, cleanYouTubeTitle(title));
-            });
+        @JavascriptInterface public void add(String url, String title) {
+            runOnUiThread(() -> { if (youtubeBrowser) addFromBrowser(url, title); });
         }
     }
 
-    private boolean handleSearchNavigation(String url, String pageTitle) {
-        if (url == null || searchChoiceOpen) return false;
+    private void addFromBrowser(String url, String pageTitle) {
+        if (searchChoiceOpen || url == null) return;
         String videoId = VideoStore.extractVideoId(url);
         if (videoId != null) {
             searchChoiceOpen = true;
-            approveSearchResult(videoId, cleanYouTubeTitle(pageTitle));
-            return true;
+            String fallback = cleanYouTubeTitle(pageTitle);
+            // The page title can lag behind YouTube's in-page navigation; ask YouTube for the real one.
+            channelExecutor.execute(() -> {
+                String title = fallback;
+                try { title = YouTubePreview.lookup(videoId).optString("title", fallback); }
+                catch (Exception ignored) { }
+                String chosen = title.isEmpty() ? fallback : title;
+                runOnUiThread(() -> { if (!isDestroyed()) approveSearchResult(videoId, chosen); });
+            });
+            return;
         }
-        if (url.contains("youtube.com/channel/UC") || url.contains("youtube.com/@")) {
+        if (ChannelIdentity.channelUrl(url) != null) {
             searchChoiceOpen = true;
             resolveAndApproveChannel(url, cleanYouTubeTitle(pageTitle));
-            return true;
+            return;
         }
-        return false;
+        Toast.makeText(this, "Nejdřív otevřete video nebo kanál, který chcete povolit.", Toast.LENGTH_LONG).show();
     }
 
     private void approveSearchResult(String videoId, String title) {
         String safeTitle = title == null || title.isEmpty() ? "Povolené video" : title;
-        new AlertDialog.Builder(this)
-                .setTitle("Komu povolit video? – " + safeTitle)
-                .setItems(PROFILE_CHOICES, (dialog, which) -> saveSearchResult(PROFILE_IDS[which], videoId, safeTitle))
-                .setNegativeButton("Zrušit", (dialog, which) -> searchChoiceOpen = false)
-                .setOnCancelListener(dialog -> searchChoiceOpen = false)
-                .show();
+        chooseProfile("Do jakého profilu přidat „" + safeTitle + "“?",
+                profile -> saveSearchResult(profile, videoId, safeTitle), () -> searchChoiceOpen = false);
     }
 
     private void saveSearchResult(String profile, String videoId, String title) {
-        store.addVideo(profile, videoId, title);
-        Toast.makeText(this, "Video bylo povoleno", Toast.LENGTH_SHORT).show();
+        boolean saved = store.addVideo(profile, videoId, title);
+        Toast.makeText(this, saved ? "Video bylo přidáno " + profileDative(profile) : "Video se nepodařilo přidat",
+                Toast.LENGTH_SHORT).show();
         searchChoiceOpen = false;
     }
 
     private void resolveAndApproveChannel(String channelUrl, String visibleTitle) {
         Toast.makeText(this, "Načítám kanál…", Toast.LENGTH_SHORT).show();
-        Executors.newSingleThreadExecutor().execute(() -> {
+        channelExecutor.execute(() -> {
             try {
                 String channelId = ChannelIdentity.directId(channelUrl);
                 String channelTitle = visibleTitle;
@@ -1018,18 +1127,15 @@ public final class MainActivity extends Activity {
     }
 
     private void approveChannel(String channelId, String title) {
-        new AlertDialog.Builder(this)
-                .setTitle("Komu povolit celý kanál „" + title + "“? (i budoucí videa)")
-                .setItems(PROFILE_CHOICES, (dialog, which) -> saveChannel(PROFILE_IDS[which], channelId, title))
-                .setNegativeButton("Zrušit", (dialog, which) -> searchChoiceOpen = false)
-                .setOnCancelListener(dialog -> searchChoiceOpen = false)
-                .show();
+        chooseProfile("Komu povolit celý kanál „" + title + "“? (i budoucí videa)",
+                profile -> saveChannel(profile, channelId, title), () -> searchChoiceOpen = false);
     }
 
     private void saveChannel(String profile, String channelId, String title) {
-        store.addChannel(profile, channelId, title);
+        boolean saved = store.addChannel(profile, channelId, title);
         searchChoiceOpen = false;
-        Toast.makeText(this, "Celý kanál byl povolen", Toast.LENGTH_SHORT).show();
+        Toast.makeText(this, saved ? "Celý kanál byl povolen " + profileDative(profile) : "Tento kanál nelze povolit.",
+                Toast.LENGTH_SHORT).show();
     }
 
     /** TV parent area: a channel link pasted into the link field allows the whole channel for {@code profile}. */
@@ -1058,6 +1164,8 @@ public final class MainActivity extends Activity {
     }
 
     private void closeSearch() {
+        youtubeBrowser = false;
+        searchChoiceOpen = false;
         if (webView != null) {
             webView.stopLoading();
             webView.destroy();
@@ -1066,8 +1174,23 @@ public final class MainActivity extends Activity {
         showParentArea();
     }
 
-    private void addManagementList(LinearLayout content, String profile, String name) {
-        content.addView(title(name, 20));
+    private void addManagementList(LinearLayout content, VideoStore.Profile meta) {
+        String profile = meta.id;
+        LinearLayout heading = new LinearLayout(this);
+        heading.setGravity(Gravity.CENTER_VERTICAL);
+        heading.addView(title(meta.emoji + "  " + meta.name, 20), new LinearLayout.LayoutParams(0, -2, 1));
+        if (meta.custom) {
+            Button delete = button("Smazat profil", Color.rgb(120, 40, 40));
+            delete.setOnClickListener(v -> new AlertDialog.Builder(this)
+                    .setTitle("Smazat profil „" + meta.name + "“?")
+                    .setMessage("Smažou se i jeho povolená videa, kanály, kategorie a rozkoukaná videa.")
+                    .setPositiveButton("Smazat", (dialog, which) -> {
+                        if (store.removeProfile(profile)) history.clear(profile);
+                        showParentArea();
+                    }).setNegativeButton("Zrušit", null).show());
+            heading.addView(delete, new LinearLayout.LayoutParams(dp(170), dp(48)));
+        }
+        content.addView(heading, wide());
         List<VideoStore.Video> videos = store.videos(profile);
         if (videos.isEmpty()) content.addView(text("Zatím bez videí", 15, Color.GRAY));
         for (VideoStore.Video video : videos) {
@@ -1162,6 +1285,16 @@ public final class MainActivity extends Activity {
 
     @Override public void onBackPressed() {
         if (phoneScreen) { closePhoneAdd(); return; }
+        if (youtubeBrowser && webView != null) {
+            if (customView != null) {
+                customViewCallback.onCustomViewHidden();
+                customView = null;
+                customViewCallback = null;
+                playRestore();
+            } else if (webView.canGoBack()) webView.goBack();
+            else closeSearch();
+            return;
+        }
         if (customView != null) {
             customViewCallback.onCustomViewHidden();
             customView = null;
@@ -1184,16 +1317,12 @@ public final class MainActivity extends Activity {
     private View space(int height) { View v = new View(this); v.setLayoutParams(new LinearLayout.LayoutParams(1, dp(height))); return v; }
     private LinearLayout.LayoutParams wide() { LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, -2); p.setMargins(0, dp(5), 0, dp(5)); return p; }
     private int dp(int value) { return Math.round(value * getResources().getDisplayMetrics().density); }
-    private static final String[] PROFILE_CHOICES = {"🦊  Matýskovi", "🐸  Filípkovi", "🎵  Do Hudby"};
-    private static final String[] PROFILE_IDS = {VideoStore.MATYSEK, VideoStore.FILIPEK, VideoStore.HUDBA};
     private String profileName() {
-        if (VideoStore.MATYSEK.equals(activeProfile)) return "Matýsek";
-        if (VideoStore.FILIPEK.equals(activeProfile)) return "Filípek";
-        return "Hudba";
+        VideoStore.Profile profile = store.profile(activeProfile);
+        return profile == null ? "Profil" : profile.emoji + " " + profile.name;
     }
-    private static String profileDative(String profile) {
-        if (VideoStore.MATYSEK.equals(profile)) return "Matýskovi";
-        if (VideoStore.FILIPEK.equals(profile)) return "Filípkovi";
-        return "do Hudby";
+    private String profileDative(String id) {
+        VideoStore.Profile profile = store.profile(id);
+        return profile == null ? "" : profile.dative();
     }
 }

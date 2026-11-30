@@ -38,6 +38,8 @@ final class PhoneVideoServer implements AutoCloseable {
     interface ChannelSave { boolean add(String profile, String channelId, String title); }
     private volatile ChannelLookup channelLookup;
     private volatile ChannelSave channelSave;
+    private volatile java.util.function.Predicate<String> profileCheck =
+            profile -> "matysek".equals(profile) || "filipek".equals(profile) || "hudba".equals(profile);
     private final ServerSocket listener;
     private final String html, script, token, host;
     private final Lookup lookup;
@@ -87,6 +89,11 @@ final class PhoneVideoServer implements AutoCloseable {
         channelLookup = lookup; channelSave = save; return this;
     }
 
+    /** Accepts profiles the parent created on the TV (default: the three original profiles). */
+    PhoneVideoServer profiles(java.util.function.Predicate<String> check) {
+        profileCheck = check; return this;
+    }
+
     String origin() { return "http://" + host; }
     String link() { return origin() + "/#" + token; }
     boolean isOpen() { return !closed && System.nanoTime() < expiresAt; }
@@ -134,7 +141,7 @@ final class PhoneVideoServer implements AutoCloseable {
                 } else if ("/api/remove".equals(request.path)) {
                     if (administration == null) { respond(client, 404, "application/json", error("Správa není dostupná.")); return; }
                     String profile = data.optString("profile"), type = data.optString("type"), id = data.optString("id");
-                    boolean validProfile = "matysek".equals(profile) || "filipek".equals(profile) || "hudba".equals(profile);
+                    boolean validProfile = validProfile(profile);
                     boolean validId = ("video".equals(type) && id.matches("[A-Za-z0-9_-]{11}"))
                             || ("channel".equals(type) && id.matches("UC[A-Za-z0-9_-]{22}"));
                     if (!validProfile || !validId) { respond(client, 400, "application/json", error("Neplatná položka.")); return; }
@@ -186,7 +193,7 @@ final class PhoneVideoServer implements AutoCloseable {
                     ChannelSave channels = channelSave;
                     boolean validId = channel ? channels != null && id.matches("UC[A-Za-z0-9_-]{22}") : id.matches("[A-Za-z0-9_-]{11}");
                     if (!validId || title.length() > 180
-                            || !("matysek".equals(profile) || "filipek".equals(profile) || "hudba".equals(profile) || "both".equals(profile))) {
+                            || !(validProfile(profile) || "both".equals(profile))) {
                         respond(client, 400, "application/json", error(channel ? "Zkontrolujte kanál, název a vybraný profil."
                                 : "Zkontrolujte video, název a vybraný profil.")); return;
                     }
@@ -216,8 +223,8 @@ final class PhoneVideoServer implements AutoCloseable {
         catch (Exception impossible) { return "{}"; }
     }
 
-    private static boolean validProfile(String profile) {
-        return "matysek".equals(profile) || "filipek".equals(profile) || "hudba".equals(profile);
+    private boolean validProfile(String profile) {
+        return profile != null && !profile.isEmpty() && profileCheck.test(profile);
     }
 
     private void respond(Socket socket, int status, String type, String body) throws IOException {

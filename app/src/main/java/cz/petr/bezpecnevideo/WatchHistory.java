@@ -36,6 +36,8 @@ final class WatchHistory {
         write(profile, current);
     }
 
+    void clear(String profile) { prefs.edit().remove(profile).apply(); }
+
     private void write(String profile, List<Entry> entries) {
         prefs.edit().putString(profile, encode(entries)).apply();
     }

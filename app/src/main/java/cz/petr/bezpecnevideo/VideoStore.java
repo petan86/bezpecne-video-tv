@@ -22,6 +22,11 @@ final class VideoStore {
     private static final String BLOCKED_BEAST_BUILDERS_CZ = "UC5YN3TtZQJ8HMMT3PuJydnA";
     private final SharedPreferences prefs;
 
+    /** Emoji offered when a parent creates a new profile on the TV. */
+    static final String[] PROFILE_EMOJI = {"🐻", "🐱", "🦄", "🐶", "🐼", "🚀", "⚽", "🌸", "🦖", "⭐"};
+    private static final int[] PROFILE_COLORS = {
+            0xFFE07A2E, 0xFFD94A8C, 0xFF2BA8B8, 0xFF8A6D3B, 0xFF5C6BC0, 0xFFC0392B, 0xFF27AE60, 0xFF7F8C8D};
+
     VideoStore(Context context) {
         prefs = context.getSharedPreferences("rodicovska_sprava", Context.MODE_PRIVATE);
         if (!prefs.contains("pin_hash")) setPin(DEFAULT_PIN);
@@ -58,8 +63,67 @@ final class VideoStore {
         return result;
     }
 
+    /** All profiles in display order: the three original ones first, then profiles the parent created. */
+    List<Profile> profiles() {
+        List<Profile> result = new ArrayList<>();
+        result.add(new Profile(MATYSEK, "Matýsek", "🦊", 0xFF367BF5, false));
+        result.add(new Profile(FILIPEK, "Filípek", "🐸", 0xFF22A06B, false));
+        result.add(new Profile(HUDBA, "Hudba", "🎵", 0xFF8E44D2, false));
+        try {
+            JSONArray values = new JSONArray(prefs.getString("custom_profiles", "[]"));
+            for (int i = 0; i < values.length(); i++) {
+                JSONObject item = values.getJSONObject(i);
+                result.add(new Profile(item.getString("id"), item.getString("name"),
+                        item.optString("emoji", "⭐"), item.optInt("color", PROFILE_COLORS[0]), true));
+            }
+        } catch (JSONException ignored) { }
+        return result;
+    }
+
+    Profile profile(String id) {
+        if (id == null) return null;
+        for (Profile profile : profiles()) if (profile.id.equals(id)) return profile;
+        return null;
+    }
+
+    /** Creates a profile and returns its id, or null when the name is empty, too long or already used. */
+    synchronized String addProfile(String name, String emoji) {
+        String clean = name == null ? "" : name.trim().replaceAll("\\s+", " ");
+        if (clean.isEmpty() || clean.length() > 30) return null;
+        List<Profile> current = profiles();
+        for (Profile profile : current) if (profile.name.equalsIgnoreCase(clean)) return null;
+        byte[] random = new byte[6];
+        new SecureRandom().nextBytes(random);
+        StringBuilder id = new StringBuilder("p");
+        for (byte value : random) id.append(String.format(java.util.Locale.ROOT, "%02x", value));
+        int custom = 0;
+        for (Profile profile : current) if (profile.custom) custom++;
+        JSONArray values = new JSONArray();
+        try {
+            for (Profile profile : current) if (profile.custom) values.put(profile.toJson());
+            values.put(new Profile(id.toString(), clean, emoji == null || emoji.isEmpty() ? "⭐" : emoji,
+                    PROFILE_COLORS[custom % PROFILE_COLORS.length], true).toJson());
+        } catch (JSONException impossible) { return null; }
+        prefs.edit().putString("custom_profiles", values.toString()).apply();
+        return id.toString();
+    }
+
+    /** Deletes a profile the parent created, together with its allowed videos, channels and categories. */
+    synchronized boolean removeProfile(String id) {
+        Profile target = profile(id);
+        if (target == null || !target.custom) return false;
+        JSONArray values = new JSONArray();
+        try {
+            for (Profile profile : profiles()) if (profile.custom && !profile.id.equals(id)) values.put(profile.toJson());
+        } catch (JSONException impossible) { return false; }
+        prefs.edit().putString("custom_profiles", values.toString())
+                .remove("videos_" + id).remove("channels_" + id).remove("categories_" + id)
+                .remove("removed_builtin_" + id).apply();
+        return true;
+    }
+
     synchronized boolean addVideo(String profile, String url, String title) {
-        if (!MATYSEK.equals(profile) && !FILIPEK.equals(profile) && !HUDBA.equals(profile)) return false;
+        if (!validProfile(profile)) return false;
         String id = extractVideoId(url);
         if (id == null) return false;
         List<Video> current = videos(profile);
@@ -123,12 +187,12 @@ final class VideoStore {
         return true;
     }
 
-    private static boolean validProfile(String profile) {
-        return MATYSEK.equals(profile) || FILIPEK.equals(profile) || HUDBA.equals(profile);
+    boolean validProfile(String profile) {
+        return profile(profile) != null;
     }
 
     synchronized boolean addChannel(String profile, String channelId, String title) {
-        if (!MATYSEK.equals(profile) && !FILIPEK.equals(profile) && !HUDBA.equals(profile)) return false;
+        if (!validProfile(profile)) return false;
         if (channelId == null || !channelId.matches("UC[A-Za-z0-9_-]{22}")) return false;
         if (BLOCKED_BEAST_BUILDERS_CZ.equals(channelId)) return false;
         // Allowing a built-in channel again undoes its earlier removal.
@@ -262,6 +326,25 @@ final class VideoStore {
         }
         Video(String id, String title, String channelId, String categoryId) {
             this.id = id; this.title = title; this.channelId = channelId; this.categoryId = categoryId;
+        }
+    }
+
+    static final class Profile {
+        final String id, name, emoji;
+        final int color;
+        final boolean custom;
+        Profile(String id, String name, String emoji, int color, boolean custom) {
+            this.id = id; this.name = name; this.emoji = emoji; this.color = color; this.custom = custom;
+        }
+        /** Czech dative for messages such as "Video bylo povoleno Matýskovi". */
+        String dative() {
+            if (MATYSEK.equals(id)) return "Matýskovi";
+            if (FILIPEK.equals(id)) return "Filípkovi";
+            if (HUDBA.equals(id)) return "do Hudby";
+            return "do profilu " + name;
+        }
+        JSONObject toJson() throws JSONException {
+            return new JSONObject().put("id", id).put("name", name).put("emoji", emoji).put("color", color);
         }
     }
 
