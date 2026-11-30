@@ -1,5 +1,6 @@
 package cz.petr.bezpecnevideo;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -119,6 +120,7 @@ final class PhoneVideoServer implements AutoCloseable {
                 Request request = Request.read(client.getInputStream());
                 if (!isOpen()) { respond(client, 410, "application/json", error("Přístup skončil. Otevřete nový QR kód na TV.")); return; }
                 if (!host.equals(request.headers.get("host"))) { respond(client, 403, "text/plain", "Forbidden"); return; }
+                if (request.path.startsWith("/api/share/")) { handleShare(client, request); return; }
                 if ("GET".equals(request.method) && "/".equals(request.path)) {
                     respond(client, 200, "text/html", html); return;
                 }
@@ -216,6 +218,111 @@ final class PhoneVideoServer implements AutoCloseable {
             }
         } catch (IOException ignored) { }
         finally { clients.remove(socket); }
+    }
+
+    /**
+     * Sharing from the YouTube app on a phone (iPhone shortcut or the Android share app). Not a browser,
+     * so no session token: writes require the custom header X-Bezpecne-Video: 1, which a web page from
+     * another site cannot send here without a CORS preflight this server never allows.
+     */
+    private void handleShare(Socket client, Request request) throws Exception {
+        if (administration == null) { respond(client, 404, "text/plain", "Sdílení není dostupné."); return; }
+        JSONArray profiles = administration.list().optJSONArray("profiles");
+        if (profiles == null) profiles = new JSONArray()
+                .put(new JSONObject().put("id", "matysek").put("name", "Matýsek").put("emoji", "🦊"))
+                .put(new JSONObject().put("id", "filipek").put("name", "Filípek").put("emoji", "🐸"))
+                .put(new JSONObject().put("id", "hudba").put("name", "Hudba").put("emoji", "🎵"));
+        if ("GET".equals(request.method) && "/api/share/profiles".equals(request.path)) {
+            JSONArray list = new JSONArray();
+            for (int i = 0; i < profiles.length(); i++) {
+                JSONObject profile = profiles.getJSONObject(i);
+                list.put(new JSONObject().put("id", profile.getString("id")).put("name", profile.optString("name"))
+                        .put("emoji", profile.optString("emoji")));
+            }
+            respond(client, 200, "application/json", new JSONObject().put("profiles", list).toString());
+            return;
+        }
+        if ("GET".equals(request.method) && "/api/share/profiles.txt".equals(request.path)) {
+            StringBuilder names = new StringBuilder();
+            for (int i = 0; i < profiles.length(); i++) names.append(i == 0 ? "" : "\n").append(profiles.getJSONObject(i).optString("name"));
+            respond(client, 200, "text/plain", names.toString());
+            return;
+        }
+        if (!"POST".equals(request.method) || !"/api/share/add".equals(request.path)) {
+            respond(client, 404, "text/plain", "Neznámá akce."); return;
+        }
+        if (!"1".equals(request.headers.get("x-bezpecne-video"))) {
+            respond(client, 403, "text/plain", "Chybí hlavička X-Bezpecne-Video: 1."); return;
+        }
+        if (!"application/json".equals(request.headers.getOrDefault("content-type", "").split(";", 2)[0].trim())) {
+            respond(client, 415, "text/plain", "Pošlete požadavek jako JSON."); return;
+        }
+        JSONObject data = new JSONObject(request.body);
+        String profile = matchProfile(profiles, data.optString("profile"));
+        if (profile == null) { respond(client, 400, "text/plain", "Profil „" + data.optString("profile") + "“ na TV neexistuje."); return; }
+        String profileName = profileName(profiles, profile);
+        String link = firstLink(data.optString("url"));
+        String typedTitle = data.optString("title").trim();
+        if (typedTitle.length() > 180) typedTitle = typedTitle.substring(0, 180);
+        String videoId = VideoStore.extractVideoId(link);
+        if (videoId != null) {
+            String title = typedTitle;
+            if (title.isEmpty()) {
+                try { title = lookup.find(videoId).optString("title"); } catch (Exception ignored) { }
+                if (title.isEmpty()) title = "YouTube video " + videoId;
+            }
+            boolean saved;
+            synchronized (lifecycle) { saved = isOpen() && save.add(profile, videoId, title); }
+            respond(client, saved ? 200 : 500, "text/plain", saved ? "✓ Přidáno – " + profileName + ": " + title
+                    : "Video se nepodařilo uložit.");
+            return;
+        }
+        ChannelLookup channels = channelLookup;
+        ChannelSave channelSaver = channelSave;
+        if (channels != null && channelSaver != null && ChannelIdentity.channelUrl(link) != null) {
+            VideoStore.Channel channel;
+            try { channel = channels.find(link); }
+            catch (Exception failed) {
+                respond(client, 400, "text/plain", "Kanál se nepodařilo načíst. Sdílejte raději konkrétní video, "
+                        + "odkaz s @jménem potřebuje v TV nastavený YouTube API klíč."); return;
+            }
+            String title = !typedTitle.isEmpty() ? typedTitle
+                    : channel.title == null || channel.title.isEmpty() ? "Povolený kanál" : channel.title;
+            boolean saved;
+            synchronized (lifecycle) { saved = isOpen() && channelSaver.add(profile, channel.id, title); }
+            respond(client, saved ? 200 : 500, "text/plain", saved ? "✓ Povolen celý kanál – " + profileName + ": " + title
+                    : "Kanál se nepodařilo uložit.");
+            return;
+        }
+        respond(client, 400, "text/plain", "Tohle není odkaz na YouTube video ani kanál.");
+    }
+
+    /** Accepts a profile id, its name ("Matýsek"), or name with emoji ("🦊 Matýsek"), ignoring case. */
+    static String matchProfile(JSONArray profiles, String value) throws Exception {
+        String wanted = value == null ? "" : value.trim();
+        if (wanted.isEmpty()) return null;
+        for (int i = 0; i < profiles.length(); i++) {
+            JSONObject profile = profiles.getJSONObject(i);
+            String id = profile.getString("id"), name = profile.optString("name"), emoji = profile.optString("emoji");
+            if (wanted.equals(id) || wanted.equalsIgnoreCase(name) || wanted.equalsIgnoreCase((emoji + " " + name).trim()))
+                return validProfileStatic(id) ? id : null;
+        }
+        return null;
+    }
+
+    private static boolean validProfileStatic(String id) { return id.matches("[a-z0-9]{1,24}"); }
+
+    private static String profileName(JSONArray profiles, String id) throws Exception {
+        for (int i = 0; i < profiles.length(); i++)
+            if (id.equals(profiles.getJSONObject(i).getString("id"))) return profiles.getJSONObject(i).optString("name", id);
+        return id;
+    }
+
+    /** The YouTube app shares "Title https://youtu.be/…"; take the first link in the text. */
+    static String firstLink(String text) {
+        if (text == null) return "";
+        java.util.regex.Matcher matcher = java.util.regex.Pattern.compile("https?://\\S+").matcher(text);
+        return matcher.find() ? matcher.group() : text.trim();
     }
 
     private static String error(String message) {

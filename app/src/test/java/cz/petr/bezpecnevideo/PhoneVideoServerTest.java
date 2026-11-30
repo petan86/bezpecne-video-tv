@@ -58,6 +58,68 @@ public class PhoneVideoServerTest {
         return request(server, "POST", path, body, "Bearer " + URI.create(server.link()).getFragment(),
                 server.origin(), URI.create(server.origin()).getAuthority());
     }
+    /** Like the iPhone shortcut / Android share app: no token, no Origin, optional custom header. */
+    private String share(PhoneVideoServer server, String method, String path, String body, boolean header) throws Exception {
+        URI uri = URI.create(server.origin());
+        byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+        String headers = method + " " + path + " HTTP/1.1\r\nHost: " + uri.getAuthority() + "\r\nContent-Type: application/json\r\n"
+                + (header ? "X-Bezpecne-Video: 1\r\n" : "") + "Content-Length: " + bytes.length + "\r\n\r\n";
+        try (Socket socket = new Socket(uri.getHost(), uri.getPort())) {
+            socket.setSoTimeout(3000);
+            socket.getOutputStream().write(headers.getBytes(StandardCharsets.US_ASCII));
+            socket.getOutputStream().write(bytes);
+            ByteArrayOutputStream result = new ByteArrayOutputStream();
+            byte[] buffer = new byte[4096]; int length;
+            while ((length = socket.getInputStream().read(buffer)) >= 0) result.write(buffer, 0, length);
+            return result.toString("UTF-8");
+        }
+    }
+    private PhoneVideoServer shareServer(List<String> saved) throws Exception {
+        PhoneVideoServer.Administration administration = new PhoneVideoServer.Administration() {
+            @Override public JSONObject list() throws Exception {
+                return new JSONObject().put("profiles", new org.json.JSONArray()
+                        .put(new JSONObject().put("id", "matysek").put("name", "Matýsek").put("emoji", "🦊"))
+                        .put(new JSONObject().put("id", "p0a1b2c3d4e5f").put("name", "Anička").put("emoji", "🦄")));
+            }
+            @Override public boolean remove(String profile, String type, String id) { return false; }
+        };
+        return new PhoneVideoServer(InetAddress.getByName("127.0.0.1"), "<html>phone</html>", "// phone UI",
+                id -> new JSONObject().put("title", "Test video"),
+                (profile, id, title) -> { saved.add(profile + ":" + id + ":" + title); return true; },
+                administration, -1, 0, true)
+                .channels(link -> new VideoStore.Channel("UCzkzjvNIraULEHRBseee5cQ", "Kanál"),
+                        (profile, id, title) -> { saved.add(profile + ":" + id + ":" + title); return true; });
+    }
+    @Test public void sharingFromPhoneListsProfilesAndAddsVideos() throws Exception {
+        List<String> saved = Collections.synchronizedList(new ArrayList<>());
+        try (PhoneVideoServer server = shareServer(saved)) {
+            String names = share(server, "GET", "/api/share/profiles.txt", "", false);
+            assertTrue(names.startsWith("HTTP/1.1 200"));
+            assertTrue(names.endsWith("\r\n\r\nMatýsek\nAnička"));
+            assertTrue(share(server, "GET", "/api/share/profiles", "", false).contains("\"id\":\"p0a1b2c3d4e5f\""));
+            String added = share(server, "POST", "/api/share/add",
+                    "{\"url\":\"Podívej se https://youtu.be/16LuvR2CARA?si=abc\",\"profile\":\"anička\"}", true);
+            assertTrue(added, added.startsWith("HTTP/1.1 200"));
+            assertTrue(added.endsWith("✓ Přidáno – Anička: Test video"));
+            assertTrue(share(server, "POST", "/api/share/add",
+                    "{\"url\":\"https://www.youtube.com/channel/UCzkzjvNIraULEHRBseee5cQ\",\"profile\":\"🦊 Matýsek\"}", true)
+                    .startsWith("HTTP/1.1 200"));
+            assertEquals(java.util.Arrays.asList("p0a1b2c3d4e5f:16LuvR2CARA:Test video",
+                    "matysek:UCzkzjvNIraULEHRBseee5cQ:Kanál"), saved);
+        }
+    }
+    @Test public void sharingRejectsMissingHeaderUnknownProfileAndForeignLinks() throws Exception {
+        List<String> saved = Collections.synchronizedList(new ArrayList<>());
+        try (PhoneVideoServer server = shareServer(saved)) {
+            assertTrue(share(server, "POST", "/api/share/add",
+                    "{\"url\":\"https://youtu.be/16LuvR2CARA\",\"profile\":\"matysek\"}", false).startsWith("HTTP/1.1 403"));
+            assertTrue(share(server, "POST", "/api/share/add",
+                    "{\"url\":\"https://youtu.be/16LuvR2CARA\",\"profile\":\"Pepa\"}", true).startsWith("HTTP/1.1 400"));
+            assertTrue(share(server, "POST", "/api/share/add",
+                    "{\"url\":\"https://evil.example/watch?v=16LuvR2CARA\",\"profile\":\"matysek\"}", true).startsWith("HTTP/1.1 400"));
+            assertTrue(saved.isEmpty());
+        }
+    }
     @Test public void htmlDoesNotDiscloseTokenAndWrongHostIsRejected() throws Exception {
         try (PhoneVideoServer server = server(new ArrayList<>())) {
             String page = request(server, "GET", "/", "", "", "", URI.create(server.origin()).getAuthority());

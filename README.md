@@ -64,6 +64,21 @@ knihovně [youtube-official](youtube-official/):
 Některá videa autoři nepovolují přehrávat mimo YouTube; aplikace to oznámí. Bez
 přihlášeného YouTube Premium může přehrávač zobrazovat reklamy.
 
+## Sdílení videí z telefonu (bez API klíče)
+
+V aplikaci YouTube na telefonu: **Sdílet → Bezpečné video → profil**. Video se přes domácí
+Wi-Fi hned uloží do TV.
+
+- **Android:** aplikace [share-phone](share-phone/) („Bezpečné video – sdílení“), soubor
+  `bezpecne-video-sdileni.apk`. Televizi najde sama (DNS-SD `_bezpecnevideo._tcp`), jinak
+  si řekne o adresu.
+- **iPhone:** zkratka v aplikaci Zkratky. Postup s doplněnou adresou TV je na stránce
+  správy z PC v sekci *Sdílení z telefonu*.
+- Na TV to obsluhují `GET /api/share/profiles` (JSON), `GET /api/share/profiles.txt`
+  (jména profilů, jedno na řádek) a `POST /api/share/add` s JSON `{"url": …, "profile": …}`
+  a hlavičkou `X-Bezpecne-Video: 1`. Odpověď je čitelná věta, například „✓ Přidáno – Matýsek: …“.
+- Stejně jako stránka správy z PC je sdílení otevřené všem zařízením v domácí síti.
+
 ## Stabilní a vývojová verze na jedné TV
 
 Aplikace má dvě varianty, které jdou nainstalovat vedle sebe:

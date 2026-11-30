@@ -232,6 +232,9 @@ async function loadManaged() {
     finally { byId('refresh').disabled = false; }
 }
 byId('refresh').addEventListener('click', loadManaged);
+// Fill this TV's address into the sharing instructions.
+if (typeof document.querySelectorAll === 'function')
+    document.querySelectorAll('.origin').forEach(node => { node.textContent = location.origin; });
 if (!token) {
     byId('previewButton').disabled = true;
     message('Nejprve v rodičovské správě na TV otevři „Přidat video z mobilu“ a naskenuj QR kód.', 'error');

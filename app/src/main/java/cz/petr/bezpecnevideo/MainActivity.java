@@ -67,6 +67,8 @@ public final class MainActivity extends Activity {
     private View playerShell;
     private View upNextScreen;
     private Runnable upNextCountdown;
+    /** Left/right hold on the player: when it started (0 = not held) and when it last seeked. */
+    private long seekHoldStart, lastSeekAt;
     private final Runnable progressPoll = new Runnable() {
         @Override public void run() {
             if (webView == retainedPlayer && playbackSession != null) {
@@ -92,6 +94,8 @@ public final class MainActivity extends Activity {
     private long searchGeneration;
     private PhoneVideoServer phoneServer;
     private boolean phoneStopped;
+    private android.net.nsd.NsdManager nsdManager;
+    private android.net.nsd.NsdManager.RegistrationListener nsdRegistration;
     private final Runnable startLan = new Runnable() {
         @Override public void run() {
             if (isDestroyed()) return;
@@ -630,9 +634,18 @@ public final class MainActivity extends Activity {
                 default: break;
             }
             if (action != null) {
-                boolean toggle = action.equals("togglePlayback()");
-                if (event.getAction() == android.view.KeyEvent.ACTION_DOWN && (!toggle || event.getRepeatCount() == 0))
-                    retainedPlayer.evaluateJavascript("if(window.togglePlayback){" + action + "}", null);
+                boolean seek = action.startsWith("seekBy");
+                if (event.getAction() == android.view.KeyEvent.ACTION_UP) seekHoldStart = 0;
+                if (event.getAction() != android.view.KeyEvent.ACTION_DOWN) return true;
+                if (seek && event.getRepeatCount() > 0) {
+                    // Holding an arrow keeps seeking, but at most every 300 ms; 30 s steps after 10 s.
+                    long now = android.os.SystemClock.uptimeMillis();
+                    if (seekHoldStart == 0) seekHoldStart = now;
+                    if (now - lastSeekAt < 300) return true;
+                    if (now - seekHoldStart >= 10_000) action = action.replace("10", "30");
+                } else if (!seek && event.getRepeatCount() > 0) return true;
+                if (seek) lastSeekAt = android.os.SystemClock.uptimeMillis();
+                retainedPlayer.evaluateJavascript("if(window.togglePlayback){" + action + "}", null);
                 return true;
             }
         }
@@ -856,6 +869,7 @@ public final class MainActivity extends Activity {
                     return store.addChannel(profile, id, title);
                 })
                 .profiles(store::validProfile);
+        advertiseOnNetwork(phoneServer);
         return phoneServer;
     }
 
@@ -897,7 +911,41 @@ public final class MainActivity extends Activity {
         return result;
     }
 
+    /**
+     * Announces the TV in the home network (DNS-SD "_bezpecnevideo._tcp") so the Android share app
+     * finds it without typing an address. The TXT record carries the IPv4 address the server listens on.
+     */
+    private void advertiseOnNetwork(PhoneVideoServer server) {
+        try {
+            if (nsdManager == null) nsdManager = (android.net.nsd.NsdManager) getSystemService(NSD_SERVICE);
+            if (nsdManager == null) return;
+            if (nsdRegistration != null) {
+                try { nsdManager.unregisterService(nsdRegistration); } catch (Exception ignored) { }
+            }
+            java.net.URI origin = java.net.URI.create(server.origin());
+            android.net.nsd.NsdServiceInfo info = new android.net.nsd.NsdServiceInfo();
+            info.setServiceName(getString(R.string.app_name));
+            info.setServiceType("_bezpecnevideo._tcp");
+            info.setPort(origin.getPort());
+            info.setAttribute("ip", origin.getHost());
+            info.setAttribute("channel", BuildConfig.UPDATE_CHANNEL);
+            nsdRegistration = new android.net.nsd.NsdManager.RegistrationListener() {
+                @Override public void onRegistrationFailed(android.net.nsd.NsdServiceInfo service, int error) { }
+                @Override public void onUnregistrationFailed(android.net.nsd.NsdServiceInfo service, int error) { }
+                @Override public void onServiceRegistered(android.net.nsd.NsdServiceInfo service) { }
+                @Override public void onServiceUnregistered(android.net.nsd.NsdServiceInfo service) { }
+            };
+            nsdManager.registerService(info, android.net.nsd.NsdManager.PROTOCOL_DNS_SD, nsdRegistration);
+        } catch (Exception ignored) {
+            nsdRegistration = null; // sharing still works with the address typed in by hand
+        }
+    }
+
     private synchronized void stopPhoneSession() {
+        if (nsdManager != null && nsdRegistration != null) {
+            try { nsdManager.unregisterService(nsdRegistration); } catch (Exception ignored) { }
+            nsdRegistration = null;
+        }
         phoneStopped = true;
         playbackHandler.removeCallbacks(startLan);
         if (phoneServer != null) { phoneServer.close(); phoneServer = null; }
