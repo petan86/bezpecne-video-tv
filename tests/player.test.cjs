@@ -2,22 +2,26 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const script = fs.readFileSync('app/src/main/assets/player.js', 'utf8');
-function setup() {
-  let events, id = '', position = 0, duration = 600, paused = 0, now = 1000;
-  const loads = [];
+function setup(bridge) {
+  let events, id = '', position = 0, duration = 600, paused = 0, now = 1000, state = -1, played = 0;
+  const loads = [], seeks = [];
   const fake = {
     loadVideoById(args) { loads.push(args); id = args.videoId; position = args.startSeconds; },
-    stopVideo() { paused++; }, pauseVideo() { paused++; },
+    stopVideo() { paused++; }, pauseVideo() { paused++; }, playVideo() { played++; },
+    getPlayerState() { return state; }, seekTo(seconds) { seeks.push(seconds); },
     getVideoData() { return {video_id: id}; },
     getCurrentTime() { return position; }, getDuration() { return duration; }
   };
-  const context = vm.createContext({Date: {now: () => now}, YT: {Player: function(_, config) { events = config.events; return fake; }}});
+  const globals = {Date: {now: () => now}, YT: {Player: function(_, config) { events = config.events; return fake; }}};
+  if (bridge) globals.BVPlayer = bridge;
+  const context = vm.createContext(globals);
   vm.runInContext(script, context);
   context.onYouTubeIframeAPIReady();
   return {context, loads, ready: () => events.onReady(), playing: () => events.onStateChange({data: 1}),
     buffering: () => events.onStateChange({data: 3}), advance: ms => now += ms,
     ended: () => events.onStateChange({data: 0}), position: v => position = v, id: v => id = v,
-    paused: () => paused};
+    paused: () => paused, played: () => played, state: v => state = v, seeks, duration: v => duration = v,
+    error: code => events.onError({data: code})};
 }
 {
   const t = setup();
@@ -65,4 +69,19 @@ function setup() {
   t.context.selectVideo('16LuvR2CARA', 0, 3);
   assert.equal(t.context.playbackSnapshot(false), null, 'new profile/session has no old completion state');
 }
-console.log('Player tests passed: resume, duplicate initialization, identity, delayed ready, pause, session isolation, completion.');
+{
+  const calls = [];
+  const t = setup({ended: (session, value) => calls.push(['ended', session, value]),
+    error: (session, value) => calls.push(['error', session, value])});
+  t.context.togglePlayback();
+  assert.equal(t.played() + t.paused(), 0, 'remote keys are ignored before the player is ready');
+  t.context.selectVideo('16LuvR2CARA', 0, 7); t.ready();
+  t.state(1); t.context.togglePlayback(); assert.equal(t.paused(), 1, 'OK pauses a playing video');
+  t.state(2); t.context.togglePlayback(); assert.equal(t.played(), 1, 'OK resumes a paused video');
+  t.position(5); t.context.seekBy(-10); assert.equal(t.seeks.at(-1), 0, 'rewind stops at the start');
+  t.position(595); t.context.seekBy(10); assert.equal(t.seeks.at(-1), 599, 'forward stops before the end');
+  t.playing(); t.ended();
+  t.error(150);
+  assert.deepEqual(calls, [['ended', 7, 0], ['error', 7, 150]], 'the app hears end and errors of this session');
+}
+console.log('Player tests passed: resume, duplicate initialization, identity, delayed ready, pause, session isolation, completion, remote control, app callbacks.');

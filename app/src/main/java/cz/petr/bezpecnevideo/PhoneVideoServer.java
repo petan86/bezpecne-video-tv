@@ -173,7 +173,7 @@ final class PhoneVideoServer implements AutoCloseable {
                     if (id == null && channels != null && ChannelIdentity.channelUrl(link) != null) {
                         VideoStore.Channel channel;
                         try { channel = channels.find(link); }
-                        catch (Exception failed) { respond(client, 400, "application/json", error("Kanál se nepodařilo načíst. Zkontrolujte odkaz a zkuste to znovu.")); return; }
+                        catch (Exception failed) { respond(client, 400, "application/json", error("Kanál se nepodařilo načíst. Odkaz youtube.com/channel/UC… funguje vždy; odkaz s @jménem potřebuje v TV nastavený YouTube API klíč.")); return; }
                         JSONObject result = new JSONObject().put("type", "channel").put("id", channel.id)
                                 .put("title", channel.title == null ? "" : channel.title);
                         if (channel.title == null || channel.title.isEmpty())

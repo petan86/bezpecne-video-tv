@@ -1,35 +1,17 @@
 package cz.petr.bezpecnevideo;
 
-import org.json.JSONObject;
-import org.json.JSONTokener;
+import cz.petr.youtube.ChannelItem;
+import cz.petr.youtube.YouTubeDataApi;
+import cz.petr.youtube.YouTubeException;
 
-import java.io.BufferedReader;
-import java.io.InputStreamReader;
-import java.net.HttpURLConnection;
 import java.net.URI;
-import java.net.URL;
-import java.nio.charset.StandardCharsets;
 import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 final class ChannelIdentity {
     private static final Pattern DIRECT_ID = Pattern.compile("^/channel/(UC[A-Za-z0-9_-]{22})(?:/|$)");
-    private static final String DESKTOP_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-            + "(KHTML, like Gecko) Chrome/130.0 Safari/537.36";
     private static final Pattern NAMED = Pattern.compile("^/(@[^/?#]{1,100}|c/[^/?#]{1,100}|user/[^/?#]{1,100})(?:/|$)");
-
-    /** Recommendations can contain channelId before the page owner's actual metadata. */
-    static VideoStore.Channel fromPage(String html) throws Exception {
-        Matcher marker = Pattern.compile("\"channelMetadataRenderer\"\\s*:\\s*").matcher(html);
-        if (!marker.find()) throw new IllegalArgumentException("Channel metadata missing");
-        Object parsed = new JSONTokener(html.substring(marker.end())).nextValue();
-        if (!(parsed instanceof JSONObject)) throw new IllegalArgumentException("Channel metadata invalid");
-        JSONObject metadata = (JSONObject) parsed;
-        String id = metadata.getString("externalId");
-        if (!id.matches("UC[A-Za-z0-9_-]{22}")) throw new IllegalArgumentException("Channel ID invalid");
-        return new VideoStore.Channel(id, metadata.getString("title"));
-    }
 
     /**
      * Normalises a YouTube channel link (/channel/UC…, /@handle, /c/…, /user/…, also with /videos etc.)
@@ -61,37 +43,31 @@ final class ChannelIdentity {
     }
 
     /**
-     * Finds the channel id and name for a channel link. A link with the id in it still works when the
-     * page cannot be loaded; the name is then empty.
+     * Finds the channel id and name for a channel link through the official Data API. A link with the
+     * UC… id in it works even without an API key (the name is then empty); @handle and /user/ links
+     * need the key. Old /c/ links cannot be resolved by the API.
      */
-    static VideoStore.Channel resolve(String link) throws Exception {
+    static VideoStore.Channel resolve(String link, YouTubeDataApi api) throws Exception {
         String url = channelUrl(link);
         if (url == null) throw new IllegalArgumentException("Not a channel link");
         String direct = directId(url);
-        try {
-            return fromPage(download(url));
-        } catch (Exception pageFailed) {
-            if (direct != null) return new VideoStore.Channel(direct, "");
-            throw pageFailed;
+        boolean keyed = api != null && api.hasKey();
+        if (direct != null) {
+            if (!keyed) return new VideoStore.Channel(direct, "");
+            try {
+                ChannelItem channel = api.channel(direct);
+                return new VideoStore.Channel(channel.id, channel.title);
+            } catch (YouTubeException error) {
+                if (error.reason == YouTubeException.Reason.NOT_FOUND) throw error;
+                return new VideoStore.Channel(direct, "");
+            }
         }
-    }
-
-    private static String download(String url) throws Exception {
-        HttpURLConnection connection = (HttpURLConnection) new URL(url).openConnection();
-        connection.setConnectTimeout(10000);
-        connection.setReadTimeout(10000);
-        // In the EU YouTube redirects to a cookie-consent page; SOCS=CAI declines the consent so the
-        // channel page itself is served. A desktop agent gets the full page with channel metadata.
-        connection.setRequestProperty("User-Agent", DESKTOP_AGENT);
-        connection.setRequestProperty("Accept-Language", "cs-CZ,cs;q=0.9");
-        connection.setRequestProperty("Cookie", "SOCS=CAI");
-        StringBuilder html = new StringBuilder();
-        try (BufferedReader reader = new BufferedReader(new InputStreamReader(connection.getInputStream(), StandardCharsets.UTF_8))) {
-            String line;
-            while ((line = reader.readLine()) != null) html.append(line);
-        } finally {
-            connection.disconnect();
-        }
-        return html.toString();
+        if (!keyed) throw new YouTubeException(YouTubeException.Reason.MISSING_KEY, "A handle needs the API key");
+        String path = url.substring("https://www.youtube.com/".length());
+        ChannelItem channel;
+        if (path.startsWith("@")) channel = api.channelByHandle(java.net.URLDecoder.decode(path, "UTF-8"));
+        else if (path.startsWith("user/")) channel = api.channelByUsername(java.net.URLDecoder.decode(path.substring(5), "UTF-8"));
+        else throw new YouTubeException(YouTubeException.Reason.NOT_FOUND, "Custom /c/ links are not supported by the API");
+        return new VideoStore.Channel(channel.id, channel.title);
     }
 }

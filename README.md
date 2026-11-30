@@ -10,7 +10,7 @@ Vlastní rodičovská aplikace pro Android TV / Google TV s ručně povolenými 
 - samostatný seznam povolených videí pro každé dítě,
 - rodičovská část chráněná PINem,
 - přidání videa běžným YouTube odkazem,
-- nativní přehrávání přes Media3 a NewPipe Extractor s TV nabídkou kvality a titulků,
+- přehrávání oficiálním YouTube přehrávačem (IFrame Player API) ovládaným dálkovým ovladačem,
 - televizní launcher, landscape rozhraní a ovládání dálkovým ovladačem,
 - přednastavený povolený kanál Toto je Slivki pro Matýska,
 - vyhledávání videí přímo z rodičovské správy bez opisování odkazu,
@@ -47,20 +47,24 @@ Ověření: `gradlew :app:assembleDebug :app:lintDebug :app:testDebugUnitTest` a
 
 Otevřete složku v Android Studiu a spusťte konfiguraci `app`. Projekt vyžaduje JDK 17 a Android SDK 36.
 
-## Nativní přehrávač
+## Přehrávání a oficiální rozhraní YouTube
 
-Při přehrávání jsou dole dvě velká tlačítka ovladatelná D-padem: **Kvalita** nabízí
-dostupná rozlišení, snímkovou frekvenci a kodek; **Titulky** umožní vybrat stopu nebo
-titulky vypnout. Přehrávač umí spojit samostatnou video a zvukovou stopu, takže může
-nabídnout i rozlišení nad 720p.
+Od verze 0.5.0 aplikace používá jen oficiální rozhraní Googlu, soustředěná ve vlastní
+knihovně [youtube-official](youtube-official/):
+
+- **přehrávání**: oficiální YouTube IFrame přehrávač přes celou obrazovku. Aplikace ho
+  nikdy nepřekrývá; OK pozastaví / spustí, šipky vlevo a vpravo posunou o 10 s.
+  Kvalitu a titulky řídí přímo YouTube.
+- **hledání** (Správce → Přidat nové video): YouTube Data API v3 se SafeSearch
+  a jen s videi, která lze vložit do přehrávače. Je potřeba vlastní API klíč
+  (zdarma, asi 100 hledání denně), aplikace si o něj sama řekne.
+- **archiv kanálů a odkazy s @jménem**: YouTube Data API v3 (stejný klíč).
+- **názvy videí**: veřejné rozhraní oEmbed, **novinky kanálů bez klíče**: veřejný RSS kanál.
+
+Některá videa autoři nepovolují přehrávat mimo YouTube; aplikace to oznámí. Bez
+přihlášeného YouTube Premium může přehrávač zobrazovat reklamy.
 
 ## Licence
 
 Projekt je distribuován pod GPL-3.0-or-later, viz [LICENSE.md](LICENSE.md). Používá
-NewPipe Extractor (GPL-3.0-or-later) a AndroidX Media3.
-
-## Důležité
-
-Nativní engine používá neoficiální rozhraní YouTube. Změny na straně YouTube proto
-mohou vyžadovat aktualizaci NewPipe Extractoru. Přihlášení k YouTube Premium zůstává
-oddělené a na nativní přehrávání se nevztahuje.
+ZXing a AndroidX RecyclerView.

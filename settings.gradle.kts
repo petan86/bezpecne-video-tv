@@ -2,7 +2,6 @@ pluginManagement {
     repositories {
         google()
         mavenCentral()
-        maven("https://jitpack.io")
         gradlePluginPortal()
     }
 }
@@ -12,9 +11,9 @@ dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
-        maven("https://jitpack.io")
     }
 }
 
 rootProject.name = "BezpecneVideo"
 include(":app")
+include(":youtube-official")

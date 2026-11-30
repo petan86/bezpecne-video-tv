@@ -1,61 +1,43 @@
 package cz.petr.bezpecnevideo;
 
-import org.schabi.newpipe.extractor.InfoItem;
-import org.schabi.newpipe.extractor.ListExtractor;
-import org.schabi.newpipe.extractor.ServiceList;
-import org.schabi.newpipe.extractor.linkhandler.SearchQueryHandler;
-import org.schabi.newpipe.extractor.search.SearchInfo;
-import org.schabi.newpipe.extractor.services.youtube.linkHandler.YoutubeSearchQueryHandlerFactory;
-import org.schabi.newpipe.extractor.stream.StreamInfoItem;
+import cz.petr.youtube.VideoItem;
+import cz.petr.youtube.YouTubeDataApi;
+import cz.petr.youtube.YouTubeException;
 
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 
-/** Parent-only YouTube video search through NewPipe Extractor; results feed the normal TV gallery. */
+/** Parent-only video search through the official YouTube Data API; results feed the normal TV gallery. */
 final class YouTubeSearch {
+    private static final int PAGE_SIZE = 24; // six rows of four tiles
+
     static final class Page {
         final List<VideoStore.Video> videos;
-        final org.schabi.newpipe.extractor.Page next;
-        Page(List<VideoStore.Video> videos, org.schabi.newpipe.extractor.Page next) { this.videos = videos; this.next = next; }
-        boolean hasMore() { return org.schabi.newpipe.extractor.Page.isValid(next); }
+        final String next;
+        Page(List<VideoStore.Video> videos, String next) { this.videos = videos; this.next = next; }
+        boolean hasMore() { return !next.isEmpty(); }
     }
 
-    private final SearchQueryHandler handler;
+    private final YouTubeDataApi api;
+    private final String query;
 
-    YouTubeSearch(String query) throws Exception {
-        NativeYouTubePlayer.initializeExtractor();
-        handler = ServiceList.YouTube.getSearchQHFactory().fromQuery(query,
-                Collections.singletonList(YoutubeSearchQueryHandlerFactory.VIDEOS), "");
+    YouTubeSearch(String key, String query) {
+        this.api = OfficialYouTube.api(key);
+        this.query = query;
     }
 
-    Page first() throws Exception {
-        SearchInfo info = SearchInfo.getInfo(ServiceList.YouTube, handler);
-        return page(info.getRelatedItems(), info.getNextPage());
-    }
+    Page first() throws YouTubeException { return page(api.searchVideos(query, "", PAGE_SIZE)); }
 
-    Page more(Page previous) throws Exception {
-        ListExtractor.InfoItemsPage<InfoItem> next = SearchInfo.getMoreItems(ServiceList.YouTube, handler, previous.next);
-        return page(next.getItems(), next.getNextPage());
-    }
+    Page more(Page previous) throws YouTubeException { return page(api.searchVideos(query, previous.next, PAGE_SIZE)); }
 
-    /**
-     * Video title carries the uploader after the gallery's "  •  " separator; channelId is the uploader's
-     * UC… id when YouTube gives it, so the parent can allow the whole channel from the result.
-     */
-    private static Page page(List<InfoItem> items, org.schabi.newpipe.extractor.Page next) {
+    /** The uploader follows the gallery's "  •  " separator; channelId lets the parent allow the whole channel. */
+    private static Page page(cz.petr.youtube.Page<VideoItem> result) {
         List<VideoStore.Video> videos = new ArrayList<>();
-        for (InfoItem item : items) {
-            if (!(item instanceof StreamInfoItem)) continue;
-            StreamInfoItem stream = (StreamInfoItem) item;
-            String id = VideoStore.extractVideoId(stream.getUrl());
-            if (id == null) continue;
-            String name = stream.getName() == null || stream.getName().trim().isEmpty() ? "Video" : stream.getName().trim();
-            String uploader = stream.getUploaderName() == null ? "" : stream.getUploaderName().trim();
-            String channel = ChannelIdentity.directId(stream.getUploaderUrl());
-            videos.add(new VideoStore.Video(id, uploader.isEmpty() ? name : name + "  •  " + uploader,
-                    channel == null ? "" : channel));
+        for (VideoItem item : result.items) {
+            String title = item.title.trim().isEmpty() ? "Video" : item.title.trim();
+            videos.add(new VideoStore.Video(item.id, item.channelTitle.isEmpty() ? title : title + "  •  " + item.channelTitle,
+                    item.channelId));
         }
-        return new Page(videos, next);
+        return new Page(videos, result.nextPageToken);
     }
 }

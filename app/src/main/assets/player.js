@@ -52,6 +52,25 @@ function recoverStalledPlayback(now) {
 
 function resumeTracking() { suspended = false; }
 
+// Remote control: the app forwards D-pad keys here, the YouTube player itself is never covered.
+function togglePlayback() {
+    if (!ready) return;
+    if (player.getPlayerState() === 1) player.pauseVideo(); else player.playVideo();
+}
+
+function seekBy(seconds) {
+    if (!ready) return;
+    var position = player.getCurrentTime(), duration = player.getDuration();
+    if (!isFinite(position)) return;
+    var target = Math.max(0, position + seconds);
+    if (isFinite(duration) && duration > 0) target = Math.min(target, Math.max(0, duration - 1));
+    player.seekTo(target, true);
+}
+
+function notifyApp(method, value) {
+    if (typeof BVPlayer !== 'undefined' && typeof BVPlayer[method] === 'function') BVPlayer[method](session, value === undefined ? 0 : value);
+}
+
 function onYouTubeIframeAPIReady() {
     player = new YT.Player('player', {
         width: '100%', height: '100%',
@@ -59,6 +78,7 @@ function onYouTubeIframeAPIReady() {
             origin: 'https://cz.petr.bezpecnevideo.app'},
         events: {
             onReady: function() { ready = true; loadWanted(); },
+            onError: function(event) { if (wanted) notifyApp('error', event.data); },
             onStateChange: function(event) {
                 if (event.data === 1 && suspended) { player.pauseVideo(); return; }
                 var data = player.getVideoData();
@@ -66,7 +86,7 @@ function onYouTubeIframeAPIReady() {
                 if (event.data === 1) { played = true; finished = false; }
                 if (event.data === 1) bufferingSince = 0;
                 if (event.data === 3 && !bufferingSince) bufferingSince = Date.now();
-                if (event.data === 0 && played) finished = true;
+                if (event.data === 0 && played) { finished = true; notifyApp('ended'); }
             }
         }
     });

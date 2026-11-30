@@ -14,6 +14,7 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.webkit.CookieManager;
+import android.webkit.JavascriptInterface;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
@@ -62,14 +63,13 @@ public final class MainActivity extends Activity {
     private VideoGallery currentGallery;
     private final Handler playbackHandler = new Handler(Looper.getMainLooper());
     private PlaybackSession playbackSession;
-    private NativeYouTubePlayer nativePlayer;
     private long playbackGeneration;
+    private View playerShell;
+    private View upNextScreen;
+    private Runnable upNextCountdown;
     private final Runnable progressPoll = new Runnable() {
         @Override public void run() {
-            if (nativePlayer != null && playbackSession != null) {
-                nativePlayer.reportProgress(false);
-                playbackHandler.postDelayed(this, 5000);
-            } else if (webView == retainedPlayer && playbackSession != null) {
+            if (webView == retainedPlayer && playbackSession != null) {
                 captureProgress(false);
                 playbackHandler.postDelayed(this, 5000);
             }
@@ -453,9 +453,7 @@ public final class MainActivity extends Activity {
                     more.setText("Zkusit znovu – " + title);
                     more.setOnClickListener(v -> loadCatalogPage(channelId, title, priority, token,
                             content, grid, displayed, more));
-                    Toast.makeText(this, error instanceof java.io.IOException
-                            ? "Nepodařilo se připojit k YouTube. Zkontrolujte internet."
-                            : "Archiv nelze načíst. Zkontrolujte API klíč, zapnutí služby a limit v Google Cloud.", Toast.LENGTH_LONG).show();
+                    Toast.makeText(this, OfficialYouTube.explain(error), Toast.LENGTH_LONG).show();
                 });
             }
         });
@@ -482,57 +480,26 @@ public final class MainActivity extends Activity {
         if (fromBeginning && activeProfile != null) history.remove(activeProfile, video.id);
         // The parent's search preview has no profile: nothing is saved to any child's history.
         WatchHistory.Entry saved = activeProfile == null ? null : history.find(activeProfile, video.id);
+        cancelUpNext();
         playbackSession = new PlaybackSession(++playbackGeneration, activeProfile, video,
                 saved == null ? 0 : saved.resumeAt());
-        retainedLibrary = root.getChildAt(0);
+        View current = root.getChildAt(0);
+        if (current != playerShell && current != upNextScreen) retainedLibrary = current;
         requestedVideo = video.id;
-        PlaybackSession captured = playbackSession;
-        nativePlayer = new NativeYouTubePlayer(this, video.id, playbackSession.start,
-                new NativeYouTubePlayer.Listener() {
-                @Override public void onProgress(double position, double duration, boolean ended) {
-                    if (captured.generation == playbackGeneration && isVideoAllowed(captured.profile, captured.video))
-                        history.save(captured.profile, captured.video, position, duration, ended);
-                }
-                @Override public void onError(String detail) {
-                    if (captured.generation == playbackGeneration && nativePlayer != null)
-                        showIframeFallback(captured);
-                }
-                @Override public void onEnded() {
-                    if (captured.generation == playbackGeneration && nativePlayer != null) offerNextVideo(captured);
-                }
-                });
-        render(nativePlayer);
-        playbackHandler.removeCallbacks(progressPoll);
-        playbackHandler.postDelayed(progressPoll, 1000);
+        showPlayer();
     }
 
-    /** After a video ends, count down and continue with the next allowed video from the same gallery. */
-    private void offerNextVideo(PlaybackSession captured) {
-        if (captured.profile == null || !(retainedLibrary instanceof VideoGallery) || !captured.profile.equals(activeProfile)) return;
-        VideoGallery gallery = (VideoGallery) retainedLibrary;
-        VideoStore.Video next = gallery.nextAfter(captured.video.id);
-        while (next != null && !isVideoAllowed(captured.profile, next)) next = gallery.nextAfter(next.id);
-        if (next == null) return;
-        VideoStore.Video chosen = next;
-        String[] title = chosen.title.split("  •  ", 2);
-        nativePlayer.showUpNext(title[0], () -> {
-            if (captured.generation != playbackGeneration || nativePlayer == null) return;
-            View library = retainedLibrary;
-            playbackHandler.removeCallbacks(progressPoll);
-            nativePlayer.release(); // saves the finished video as watched
-            nativePlayer = null;
-            play(chosen, false);
-            retainedLibrary = library; // return to the gallery, not to the previous player
-            if (library instanceof VideoGallery) ((VideoGallery) library).focusVideo(chosen.id);
-        });
-    }
-
-    private void showIframeFallback(PlaybackSession captured) {
+    /**
+     * The official YouTube IFrame player, full screen and never covered by the app. The remote is
+     * forwarded to it in {@link #dispatchKeyEvent}.
+     */
+    @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
+    private void showPlayer() {
         playbackHandler.removeCallbacks(progressPoll);
-        if (nativePlayer != null) { nativePlayer.release(); nativePlayer = null; }
-        requestedVideo = captured.video.id;
         if (retainedPlayer == null) {
             retainedPlayer = configuredWebView();
+            retainedPlayer.setFocusable(false); // keys go to the activity, which forwards them to the player
+            retainedPlayer.addJavascriptInterface(new PlayerBridge(), "BVPlayer");
             retainedPlayer.setWebViewClient(new WebViewClient() {
                 @Override public void onPageFinished(WebView view, String url) { syncPlayer(); }
             });
@@ -548,10 +515,128 @@ public final class MainActivity extends Activity {
         webView.onResume(); syncPlayer();
         LinearLayout shell = new LinearLayout(this); shell.setOrientation(LinearLayout.VERTICAL);
         shell.setBackgroundColor(Color.BLACK); shell.addView(webView, new LinearLayout.LayoutParams(-1, 0, 1));
-        // Keep the TV awake while the fallback player is shown (screensaver would stop it after ~5 min).
+        // Keep the TV awake while a video is shown (screensaver would stop it after ~5 min).
         shell.setKeepScreenOn(true);
+        playerShell = shell;
         render(shell); playbackHandler.postDelayed(progressPoll, 1000);
-        Toast.makeText(this, "Nativní stream nebyl dostupný, používám záložní přehrávač.", Toast.LENGTH_LONG).show();
+    }
+
+    /** Calls from player.js; they may arrive on any thread and for an old session. */
+    private final class PlayerBridge {
+        @JavascriptInterface public void ended(long session, int ignored) {
+            runOnUiThread(() -> {
+                PlaybackSession captured = playbackSession;
+                if (captured != null && captured.generation == session && root.getChildAt(0) == playerShell) {
+                    captureProgress(false);
+                    offerNextVideo(captured);
+                }
+            });
+        }
+
+        @JavascriptInterface public void error(long session, int code) {
+            runOnUiThread(() -> {
+                PlaybackSession captured = playbackSession;
+                if (captured == null || captured.generation != session || root.getChildAt(0) != playerShell) return;
+                String message = code == 101 || code == 150
+                        ? "Autor tohoto videa nepovolil přehrávání mimo YouTube."
+                        : code == 100 ? "Video už na YouTube není dostupné." : "Video se nepodařilo přehrát.";
+                Toast.makeText(MainActivity.this, message, Toast.LENGTH_LONG).show();
+                closePlayer();
+            });
+        }
+    }
+
+    /**
+     * After a video ends, show (instead of the player, never over it) the next allowed video of the
+     * same gallery and start it after a short countdown.
+     */
+    private void offerNextVideo(PlaybackSession captured) {
+        if (captured.profile == null || !(retainedLibrary instanceof VideoGallery) || !captured.profile.equals(activeProfile)) return;
+        VideoGallery gallery = (VideoGallery) retainedLibrary;
+        VideoStore.Video next = gallery.nextAfter(captured.video.id);
+        while (next != null && !isVideoAllowed(captured.profile, next)) next = gallery.nextAfter(next.id);
+        if (next == null) return;
+        VideoStore.Video chosen = next;
+        LinearLayout screen = page();
+        screen.setGravity(Gravity.CENTER);
+        screen.setKeepScreenOn(true);
+        TextView heading = title("Další video", 30);
+        heading.setGravity(Gravity.CENTER);
+        TextView name = text(chosen.title.split("  •  ", 2)[0], 24, Color.WHITE);
+        name.setGravity(Gravity.CENTER);
+        TextView countdown = text("", 18, Color.LTGRAY);
+        countdown.setGravity(Gravity.CENTER);
+        Button now = bigButton("▶   Přehrát hned", Color.rgb(230, 33, 23));
+        Button back = button("Zpět na videa", NAVY);
+        screen.addView(heading, wide());
+        screen.addView(name, wide());
+        screen.addView(countdown, wide());
+        LinearLayout.LayoutParams nowSize = new LinearLayout.LayoutParams(dp(360), dp(78));
+        nowSize.setMargins(0, dp(18), 0, dp(10));
+        screen.addView(now, nowSize);
+        screen.addView(back, new LinearLayout.LayoutParams(dp(360), dp(58)));
+        Runnable start = () -> {
+            if (captured.generation != playbackGeneration || root.getChildAt(0) != upNextScreen) return;
+            View library = retainedLibrary;
+            play(chosen, false);
+            if (library instanceof VideoGallery) ((VideoGallery) library).focusVideo(chosen.id);
+        };
+        now.setOnClickListener(v -> start.run());
+        back.setOnClickListener(v -> closePlayer());
+        int[] seconds = {8};
+        upNextCountdown = new Runnable() {
+            @Override public void run() {
+                if (root.getChildAt(0) != upNextScreen) return;
+                if (seconds[0] <= 0) { start.run(); return; }
+                countdown.setText("Spustí se za " + seconds[0] + " s");
+                seconds[0]--;
+                playbackHandler.postDelayed(this, 1000);
+            }
+        };
+        playbackHandler.removeCallbacks(progressPoll);
+        upNextScreen = screen;
+        render(screen);
+        now.requestFocus();
+        playbackHandler.post(upNextCountdown);
+    }
+
+    private void cancelUpNext() {
+        if (upNextCountdown != null) playbackHandler.removeCallbacks(upNextCountdown);
+        upNextCountdown = null;
+        upNextScreen = null;
+    }
+
+    /** Remote control while the player is on screen: OK pauses, arrows skip 10 s. */
+    @Override public boolean dispatchKeyEvent(android.view.KeyEvent event) {
+        if (retainedPlayer != null && playerShell != null && root.getChildAt(0) == playerShell) {
+            String action = null;
+            switch (event.getKeyCode()) {
+                case android.view.KeyEvent.KEYCODE_DPAD_CENTER:
+                case android.view.KeyEvent.KEYCODE_ENTER:
+                case android.view.KeyEvent.KEYCODE_NUMPAD_ENTER:
+                case android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE:
+                case android.view.KeyEvent.KEYCODE_SPACE:
+                    action = "togglePlayback()"; break;
+                case android.view.KeyEvent.KEYCODE_MEDIA_PLAY:
+                    action = "ready&&player.playVideo()"; break;
+                case android.view.KeyEvent.KEYCODE_MEDIA_PAUSE:
+                    action = "ready&&player.pauseVideo()"; break;
+                case android.view.KeyEvent.KEYCODE_DPAD_RIGHT:
+                case android.view.KeyEvent.KEYCODE_MEDIA_FAST_FORWARD:
+                    action = "seekBy(10)"; break;
+                case android.view.KeyEvent.KEYCODE_DPAD_LEFT:
+                case android.view.KeyEvent.KEYCODE_MEDIA_REWIND:
+                    action = "seekBy(-10)"; break;
+                default: break;
+            }
+            if (action != null) {
+                boolean toggle = action.equals("togglePlayback()");
+                if (event.getAction() == android.view.KeyEvent.ACTION_DOWN && (!toggle || event.getRepeatCount() == 0))
+                    retainedPlayer.evaluateJavascript("if(window.togglePlayback){" + action + "}", null);
+                return true;
+            }
+        }
+        return super.dispatchKeyEvent(event);
     }
 
     private String playerScript() {
@@ -581,13 +666,8 @@ public final class MainActivity extends Activity {
     }
 
     private void closePlayer() {
-        if (nativePlayer != null) {
-            playbackHandler.removeCallbacks(progressPoll);
-            nativePlayer.release(); nativePlayer = null; requestedVideo = null;
-            if (retainedLibrary != null) {
-                View library = retainedLibrary; retainedLibrary = null; render(library); refreshHistory(); return;
-            }
-        } else if (webView == retainedPlayer && retainedPlayer != null) {
+        cancelUpNext();
+        if (webView == retainedPlayer && retainedPlayer != null) {
             playbackHandler.removeCallbacks(progressPoll);
             captureProgress(true);
             requestedVideo = null;
@@ -595,10 +675,12 @@ public final class MainActivity extends Activity {
             if (retainedPlayer.getParent() instanceof ViewGroup)
                 ((ViewGroup) retainedPlayer.getParent()).removeView(retainedPlayer);
             webView = null;
+            playerShell = null;
             if (retainedLibrary != null) {
                 View library = retainedLibrary;
                 retainedLibrary = null;
                 render(library);
+                refreshHistory();
                 return;
             }
         } else if (webView != null) { webView.stopLoading(); webView.destroy(); webView = null; }
@@ -613,7 +695,7 @@ public final class MainActivity extends Activity {
 
     @Override protected void onPause() {
         playbackHandler.removeCallbacks(progressPoll);
-        if (nativePlayer != null) { nativePlayer.cancelUpNext(); nativePlayer.reportProgress(true); }
+        if (upNextCountdown != null) playbackHandler.removeCallbacks(upNextCountdown);
         if (webView == retainedPlayer) captureProgress(true);
         requestedVideo = null;
         if (webView != null) webView.onPause();
@@ -622,11 +704,6 @@ public final class MainActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
-        if (nativePlayer != null) {
-            nativePlayer.resumePlayback();
-            playbackHandler.removeCallbacks(progressPoll);
-            playbackHandler.postDelayed(progressPoll, 1000);
-        }
         if (webView != null) webView.onResume();
         if (onProfilePicker) updater.checkQuietly(() -> onProfilePicker && !isFinishing());
         if (webView == retainedPlayer && playbackSession != null) {
@@ -640,7 +717,7 @@ public final class MainActivity extends Activity {
         stopPhoneSession();
         playbackHandler.removeCallbacks(progressPoll);
         channelExecutor.shutdownNow();
-        if (nativePlayer != null) { nativePlayer.release(); nativePlayer = null; }
+        cancelUpNext();
         if (webView != null && webView != retainedPlayer) webView.destroy();
         if (retainedPlayer != null) retainedPlayer.destroy();
         retainedLibrary = null;
@@ -775,7 +852,7 @@ public final class MainActivity extends Activity {
                         return store.removeCategory(profile, categoryId);
                     }
                 }, -1, 32795, true)
-                .channels(ChannelIdentity::resolve, (profile, id, title) -> {
+                .channels(link -> ChannelIdentity.resolve(link, OfficialYouTube.api(store.apiKey())), (profile, id, title) -> {
                     return store.addChannel(profile, id, title);
                 })
                 .profiles(store::validProfile);
@@ -827,6 +904,7 @@ public final class MainActivity extends Activity {
     }
 
     private void askSearchText() {
+        if (store.apiKey().isEmpty()) { askApiKey(this::askSearchText); return; }
         EditText query = input("Co chcete na YouTube najít?");
         query.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
         AlertDialog dialog = new AlertDialog.Builder(this)
@@ -874,7 +952,7 @@ public final class MainActivity extends Activity {
         LinearLayout footer = new LinearLayout(this);
         footer.setOrientation(LinearLayout.VERTICAL);
         VideoGallery grid = new VideoGallery(this, top, footer, this::previewSearchVideo, this::searchVideoOptions);
-        grid.listTitle("Výsledky hledání");
+        grid.listTitle("Výsledky z YouTube");
         TextView status = text("Hledám na YouTube…", 17, Color.LTGRAY);
         status.setPadding(0, dp(24), 0, dp(24));
         footer.addView(status, wide());
@@ -884,13 +962,19 @@ public final class MainActivity extends Activity {
         render(grid);
         channelExecutor.execute(() -> {
             try {
-                YouTubeSearch search = new YouTubeSearch(query);
+                YouTubeSearch search = new YouTubeSearch(store.apiKey(), query);
                 YouTubeSearch.Page first = search.first();
                 runOnUiThread(() -> showSearchPage(generation, grid, search, first, status, more, true));
             } catch (Exception error) {
                 runOnUiThread(() -> {
                     if (generation != searchGeneration || isDestroyed()) return;
-                    status.setText("Hledání se nepodařilo. Zkontrolujte internet a zkuste to znovu.");
+                    status.setText(OfficialYouTube.explain(error));
+                    if (OfficialYouTube.keyProblem(error)) {
+                        more.setText("Zadat YouTube API klíč");
+                        more.setVisibility(View.VISIBLE);
+                        more.setOnClickListener(v -> askApiKey(() -> showSearchResults(query)));
+                        more.requestFocus();
+                    }
                 });
             }
         });
@@ -922,6 +1006,24 @@ public final class MainActivity extends Activity {
                 }
             });
         });
+    }
+
+    /** Search uses the official YouTube Data API, which needs the parent's own free API key. */
+    private void askApiKey(Runnable then) {
+        EditText key = input("YouTube Data API klíč");
+        key.setText(store.apiKey());
+        new AlertDialog.Builder(this).setTitle("YouTube API klíč")
+                .setMessage("Vyhledávání používá oficiální YouTube Data API. V Google Cloud Console založte projekt, "
+                        + "zapněte „YouTube Data API v3“ a vytvořte API klíč (zdarma, asi 100 hledání denně). "
+                        + "Klíč se uloží jen do této TV.")
+                .setView(key)
+                .setPositiveButton("Uložit", (dialog, which) -> {
+                    String value = key.getText().toString().trim();
+                    if (value.isEmpty()) return;
+                    store.setApiKey(value);
+                    catalog.clear();
+                    then.run();
+                }).setNegativeButton("Zrušit", null).show();
     }
 
     private void previewSearchVideo(VideoStore.Video video) {
@@ -1025,7 +1127,7 @@ public final class MainActivity extends Activity {
             customViewCallback = null;
             closePlayer();
         }
-        else if (nativePlayer != null || webView != null) closePlayer();
+        else if (webView != null) closePlayer();
         else if (adminSearch) showParentArea();
         else if (activeProfile != null) showProfilePicker();
         else super.onBackPressed();
