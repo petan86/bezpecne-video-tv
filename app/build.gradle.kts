@@ -3,7 +3,7 @@ plugins {
 }
 
 // Raise for every DEV build published as a GitHub pre-release (tag v<versionName>-dev.<devBuild>).
-val devBuild = 1
+val devBuild = 2
 
 android {
     namespace = "cz.petr.bezpecnevideo"
@@ -13,7 +13,7 @@ android {
         applicationId = "cz.petr.bezpecnevideo"
         minSdk = 26
         targetSdk = 36
-        versionCode = 43
+        versionCode = 44
         versionName = "0.5.0"
     }
 
