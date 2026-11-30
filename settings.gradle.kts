@@ -17,4 +17,3 @@ dependencyResolutionManagement {
 rootProject.name = "BezpecneVideo"
 include(":app")
 include(":youtube-official")
-include(":share-phone")

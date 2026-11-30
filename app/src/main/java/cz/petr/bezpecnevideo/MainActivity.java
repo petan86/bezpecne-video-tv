@@ -108,6 +108,12 @@ public final class MainActivity extends Activity {
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        if (!isTelevision()) {
+            // The same APK on a phone is the sharing companion, not the children's app.
+            startActivity(new android.content.Intent(this, cz.petr.bezpecnevideo.share.SetupActivity.class));
+            finish();
+            return;
+        }
         store = new VideoStore(this);
         history = new WatchHistory(this);
         root = new FrameLayout(this);
@@ -115,6 +121,12 @@ public final class MainActivity extends Activity {
         warmUpYouTube();
         showProfilePicker();
         playbackHandler.post(startLan);
+    }
+
+    private boolean isTelevision() {
+        android.app.UiModeManager mode = (android.app.UiModeManager) getSystemService(UI_MODE_SERVICE);
+        return (mode != null && mode.getCurrentModeType() == android.content.res.Configuration.UI_MODE_TYPE_TELEVISION)
+                || getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_LEANBACK);
     }
 
     @SuppressLint("SetJavaScriptEnabled")

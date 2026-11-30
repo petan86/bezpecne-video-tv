@@ -24,12 +24,13 @@ public final class SetupActivity extends Activity {
         content.setOrientation(LinearLayout.VERTICAL);
         int pad = dp(20);
         content.setPadding(pad, pad, pad, pad);
-        TextView title = text("Bezpečné video – sdílení", 24);
+        TextView title = text(getString(cz.petr.bezpecnevideo.R.string.app_name) + " – sdílení", 24);
         TextView help = text("Jak přidat video do televize:\n\n"
                 + "1. V aplikaci YouTube najdi video.\n"
                 + "2. Klepni na Sdílet → Bezpečné video.\n"
                 + "3. Vyber profil. Video se hned objeví v TV.\n\n"
-                + "Telefon musí být na stejné Wi-Fi jako televize a aplikace Bezpečné video musí na TV běžet. "
+                + "Na TV i v telefonu je stejná aplikace. Telefon musí být na stejné Wi-Fi jako televize "
+                + "a aplikace Bezpečné video musí na TV běžet. "
                 + "Televizi najdu sám. Kdyby ne, zadej níže adresu z TV (Správce, úplně dole).", 16);
         Button find = new Button(this);
         find.setText("Najít televize v síti");
@@ -42,7 +43,11 @@ public final class SetupActivity extends Activity {
         Button save = new Button(this);
         save.setText("Uložit a vyzkoušet adresu");
         save.setOnClickListener(v -> saveAddress());
-        for (android.view.View view : new android.view.View[]{title, help, find, status, address, save})
+        Button update = new Button(this);
+        update.setText("Zkontrolovat aktualizaci aplikace");
+        update.setOnClickListener(v -> new cz.petr.bezpecnevideo.AppUpdater(this).checkAndInstall());
+        TextView version = text("Verze " + version(), 13);
+        for (android.view.View view : new android.view.View[]{title, help, find, status, address, save, update, version})
             content.addView(view, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         ScrollView scroll = new ScrollView(this);
         scroll.addView(content);
@@ -82,6 +87,11 @@ public final class SetupActivity extends Activity {
             String shown = result;
             runOnUiThread(() -> { if (!isFinishing()) status.setText(shown); });
         });
+    }
+
+    private String version() {
+        try { return getPackageManager().getPackageInfo(getPackageName(), 0).versionName; }
+        catch (Exception ignored) { return "?"; }
     }
 
     private TextView text(String value, int size) {

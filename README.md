@@ -69,9 +69,9 @@ přihlášeného YouTube Premium může přehrávač zobrazovat reklamy.
 V aplikaci YouTube na telefonu: **Sdílet → Bezpečné video → profil**. Video se přes domácí
 Wi-Fi hned uloží do TV.
 
-- **Android:** aplikace [share-phone](share-phone/) („Bezpečné video – sdílení“), soubor
-  `bezpecne-video-sdileni.apk`. Televizi najde sama (DNS-SD `_bezpecnevideo._tcp`), jinak
-  si řekne o adresu.
+- **Android telefon:** stejné APK jako na TV. Na telefonu se aplikace spustí v režimu sdílení
+  (pozná to podle toho, že zařízení není televize), objeví se v nabídce Sdílet a televizi najde
+  sama (DNS-SD `_bezpecnevideo._tcp`), jinak si řekne o adresu. Aktualizuje se stejně jako na TV.
 - **iPhone:** zkratka v aplikaci Zkratky. Postup s doplněnou adresou TV je na stránce
   správy z PC v sekci *Sdílení z telefonu*.
 - Na TV to obsluhují `GET /api/share/profiles` (JSON), `GET /api/share/profiles.txt`

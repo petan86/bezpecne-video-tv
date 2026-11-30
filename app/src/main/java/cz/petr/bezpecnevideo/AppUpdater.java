@@ -24,7 +24,8 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.util.concurrent.Executors;
 
-final class AppUpdater {
+/** Updates from GitHub releases; used on the TV and in the phone sharing screen. */
+public final class AppUpdater {
     private static final String REPOSITORY = "https://api.github.com/repos/petan86/bezpecne-video-tv/releases";
     /** The stable app follows normal releases; the DEV app only GitHub pre-releases tagged "-dev". */
     private static final boolean DEV = "dev".equals(BuildConfig.UPDATE_CHANNEL);
@@ -39,11 +40,11 @@ final class AppUpdater {
     /** Per process: reset whenever the app is started again. */
     private static boolean checkedSinceLaunch;
 
-    AppUpdater(Activity activity) {
+    public AppUpdater(Activity activity) {
         this.activity = activity;
     }
 
-    void checkAndInstall() {
+    public void checkAndInstall() {
         Toast.makeText(activity, "Kontroluji aktualizace…", Toast.LENGTH_SHORT).show();
         Executors.newSingleThreadExecutor().execute(() -> {
             try {
@@ -162,7 +163,7 @@ final class AppUpdater {
             activity.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putLong("lastCheck", 0).apply();
             new AlertDialog.Builder(activity)
                     .setTitle("Povolit aktualizace")
-                    .setMessage("Google TV nyní otevře nastavení. Povolte instalaci aplikací pro Bezpečné video a potom se vraťte zpět – aktualizace se nabídne znovu.")
+                    .setMessage("Teď se otevře nastavení. Povolte instalaci aplikací pro Bezpečné video a potom se vraťte zpět – aktualizace se nabídne znovu.")
                     .setPositiveButton("Otevřít nastavení", (dialog, which) -> {
                         Intent settings = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
                                 Uri.parse("package:" + activity.getPackageName()));
@@ -239,7 +240,7 @@ final class AppUpdater {
             activity.startActivity(install);
         } catch (Exception exception) {
             installerOpened = false;
-            Toast.makeText(activity, "Google TV nemůže otevřít instalátor APK.", Toast.LENGTH_LONG).show();
+            Toast.makeText(activity, "Zařízení nemůže otevřít instalátor APK.", Toast.LENGTH_LONG).show();
         }
     }
 
