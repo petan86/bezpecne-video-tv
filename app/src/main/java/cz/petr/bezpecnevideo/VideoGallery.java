@@ -30,6 +30,7 @@ final class VideoGallery extends RecyclerView {
     private long nextStableId = 1;
     private final GalleryAdapter adapter = new GalleryAdapter();
     private String focusKey;
+    private String listTitle = "Videa z povolených kanálů";
 
     VideoGallery(Context context, View header, View footer, Consumer<VideoStore.Video> play,
                  Consumer<VideoStore.Video> options) {
@@ -58,6 +59,9 @@ final class VideoGallery extends RecyclerView {
         videos.sort((a, b) -> Integer.compare(a.priority, b.priority));
         rebuild();
     }
+
+    /** Heading above the video grid (the parent's search shows "Výsledky hledání"). */
+    void listTitle(String title) { listTitle = title; rebuild(); }
 
     void history(List<WatchHistory.Entry> all, List<WatchHistory.Entry> allowedContinuing) {
         progress.clear();
@@ -96,7 +100,7 @@ final class VideoGallery extends RecyclerView {
                 next.add(new Row("continue:" + entry.video.id, entry.video,
                         "Pokračovat od " + time(entry.position), entry));
         }
-        next.add(new Row("allTitle", null, "Videa z povolených kanálů", null));
+        next.add(new Row("allTitle", null, listTitle, null));
         for (Item item : videos) {
             WatchHistory.Entry entry = progress.get(item.video.id);
             String[] title = item.video.title.split("  •  ", 2);

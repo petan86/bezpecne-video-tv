@@ -199,7 +199,7 @@ final class NativeYouTubePlayer extends FrameLayout {
         });
     }
 
-    private static synchronized void initializeExtractor() {
+    static synchronized void initializeExtractor() {
         if (extractorReady) return;
         NewPipe.init(new ExtractorDownloader(), new Localization("cs", "CZ"), new ContentCountry("CZ"));
         extractorReady = true;

@@ -6,7 +6,7 @@ Vlastní rodičovská aplikace pro Android TV / Google TV s ručně povolenými 
 
 - oddělené profily Matýsek a Filípek,
 - vlastní profily vytvořené přímo na TV (Správce → Nový profil),
-- přidávání videí procházením YouTube na TV (Správce → Přidat video z YouTube → Přidat do profilu),
+- přidávání videí přímo na TV: Správce → Přidat nové video, výsledky hledání jako dlaždice, podržením OK „Přidat do profilu“,
 - samostatný seznam povolených videí pro každé dítě,
 - rodičovská část chráněná PINem,
 - přidání videa běžným YouTube odkazem,
