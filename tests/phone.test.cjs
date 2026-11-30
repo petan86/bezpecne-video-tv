@@ -3,7 +3,7 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const html = fs.readFileSync('app/src/main/assets/phone.html', 'utf8');
 const script = fs.readFileSync('app/src/main/assets/phone.js', 'utf8');
-function setup(hasToken = true, direct = false) {
+function setup(hasToken = true, direct = false, list = null) {
     const nodes = new Map([...html.matchAll(/id="([^"]+)"/g)].map(match => [match[1], {
         value: '', hidden: true, disabled: false, events: {},
         addEventListener(event, fn) { this.events[event] = fn; }, append(...children) { this.children = (this.children || []).concat(children); },
@@ -15,7 +15,7 @@ function setup(hasToken = true, direct = false) {
         createElement: () => ({events: {}, addEventListener(event, fn) { this.events[event] = fn; }, append(...children) { this.children = children; }})},
         location: {hash: hasToken ? '#' + 'a'.repeat(32) : ''}, history: {replaceState() {}},
         sessionStorage: {setItem: (k, v) => stored.set(k, v), getItem: k => stored.get(k)},
-        setTimeout, clearTimeout, AbortController, TypeError,
+        setTimeout, clearTimeout, AbortController, TypeError, Set, confirm: () => true,
         fetch: async (path, options) => {
             requests.push({path, ...options});
             if (fail) throw new TypeError('network');
@@ -23,11 +23,11 @@ function setup(hasToken = true, direct = false) {
                 ? (JSON.parse(options.body).url.includes('/channel/')
                     ? {type: 'channel', id: 'UCzkzjvNIraULEHRBseee5cQ', title: 'Test channel'}
                     : {id: '16LuvR2CARA', title: 'Test title', author: '<script>not executed</script>'})
-                : path.endsWith('list') ? {matysek: {videos: [], channels: []}, filipek: {videos: [], channels: []}} : {ok: true}};
+                : path.endsWith('list') ? (list || {matysek: {videos: [], channels: []}, filipek: {videos: [], channels: []}}) : {ok: true}};
         }
     });
     vm.runInContext(direct ? script.replaceAll('__LAN_SESSION_TOKEN__', 'b'.repeat(32)) : script, context);
-    return {nodes, requests, fail: () => fail = true};
+    return {nodes, requests, fail: () => fail = true, context};
 }
 (async () => {
     const t = setup();
@@ -69,5 +69,14 @@ function setup(hasToken = true, direct = false) {
     await offline.nodes.get('lookup').events.submit({preventDefault() {}});
     assert.match(offline.nodes.get('status').textContent, /TV neodpovídá/);
     assert.equal(offline.nodes.get('previewButton').disabled, false);
-    console.log('Phone UI tests passed: preview, channel link, explicit profile, authorization, reset, missing session, network error.');
+    const custom = setup(true, false, {profiles: [{id: 'matysek', name: 'Matýsek', emoji: '🦊'},
+        {id: 'p0a1b2c3d4e5f', name: 'Anička', emoji: '🦄', custom: true}], matysek: {}, p0a1b2c3d4e5f: {}});
+    await new Promise(resolve => setTimeout(resolve, 0));
+    const headings = (custom.nodes.get('managed').children || []).filter(node => node.textContent && node.textContent.includes(' '));
+    const buttons = headings.flatMap(node => node.children || []).filter(node => node.textContent === 'Smazat profil');
+    assert.equal(buttons.length, 1, 'only the profile created on the TV can be deleted');
+    await buttons[0].events.click();
+    const removal = custom.requests.find(request => request.path === '/api/profile/remove');
+    assert.equal(JSON.parse(removal.body).profile, 'p0a1b2c3d4e5f');
+    console.log('Phone UI tests passed: profile removal, preview, channel link, explicit profile, authorization, reset, missing session, network error.');
 })().catch(error => { console.error(error); process.exitCode = 1; });

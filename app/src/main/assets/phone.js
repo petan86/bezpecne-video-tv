@@ -13,8 +13,21 @@ let selectedId = null, selectedType = 'video';
 let profiles = [['matysek', 'Matýsek'], ['filipek', 'Filípek'], ['hudba', 'Hudba']];
 const names = {matysek: 'Matýskovi', filipek: 'Filípkovi', hudba: 'v Hudbě', both: 'Matýskovi i Filípkovi'};
 /** Rebuilds the recipient choice from the profiles the TV reports, keeping the current selection. */
+let customProfiles = new Set();
+function profileRemoveButton(profile, name) {
+    const remove = document.createElement('button'); remove.type = 'button'; remove.className = 'remove-profile';
+    remove.textContent = 'Smazat profil';
+    remove.addEventListener('click', async () => {
+        if (!confirm('Smazat profil „' + name + '“? Smažou se i jeho povolená videa, kanály, kategorie a rozkoukaná videa. Nejde to vrátit.')) return;
+        remove.disabled = true;
+        try { await api('/api/profile/remove', {profile}); message('Profil „' + name + '“ je smazaný.', 'success'); await loadManaged(); }
+        catch (error) { message(error.message, 'error'); remove.disabled = false; }
+    });
+    return remove;
+}
 function showProfiles(list) {
     if (!Array.isArray(list) || !list.length) return;
+    customProfiles = new Set(list.filter(item => item.custom).map(item => item.id));
     profiles = list.filter(item => /^[a-z0-9]{1,24}$/.test(item.id)).map(item => [item.id, (item.emoji ? item.emoji + ' ' : '') + item.name]);
     for (const item of list) if (item.dative) names[item.id] = item.dative;
     const box = byId('profileChoices');
@@ -218,7 +231,9 @@ async function loadManaged() {
         const data = await api('/api/list', {}); root.textContent = '';
         showProfiles(data.profiles);
         for (const [profile, name] of profiles) {
-            const heading = document.createElement('h3'); heading.textContent = name; root.append(heading);
+            const heading = document.createElement('h3'); heading.textContent = name;
+            if (customProfiles.has(profile)) heading.append(profileRemoveButton(profile, name));
+            root.append(heading);
             const channels = data[profile]?.channels || [], videos = data[profile]?.videos || [], categories = data[profile]?.categories || [];
             root.append(subheading('Povolené kanály (' + channels.length + ')'));
             const channelList = document.createElement('div'); channelList.className = 'channel-list';

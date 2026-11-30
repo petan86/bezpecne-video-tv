@@ -32,6 +32,8 @@ final class PhoneVideoServer implements AutoCloseable {
         default String createCategory(String profile, String title) { return null; }
         default boolean moveVideo(String profile, String videoId, String categoryId) { return false; }
         default boolean removeCategory(String profile, String categoryId) { return false; }
+        /** Deletes a profile the parent created on the TV; the original profiles cannot be deleted. */
+        default boolean removeProfile(String profile) { return false; }
     }
     /** Resolves a channel link (/channel/UC…, /@handle…) to its id and name. */
     interface ChannelLookup { VideoStore.Channel find(String link) throws Exception; }
@@ -160,6 +162,13 @@ final class PhoneVideoServer implements AutoCloseable {
                     if (!validProfile(profile) || !id.matches("[A-Za-z0-9_-]{11}") || (!category.isEmpty() && !category.matches("[0-9a-fA-F-]{36}"))) { respond(client, 400, "application/json", error("Neplatné přesunutí.")); return; }
                     boolean moved = administration.moveVideo(profile, id, category);
                     respond(client, moved ? 200 : 400, "application/json", moved ? new JSONObject().put("ok", true).toString() : error("Video se nepodařilo přesunout."));
+                } else if ("/api/profile/remove".equals(request.path)) {
+                    if (administration == null) { respond(client, 404, "application/json", error("Správa není dostupná.")); return; }
+                    String profile = data.optString("profile");
+                    if (!validProfile(profile)) { respond(client, 400, "application/json", error("Neplatný profil.")); return; }
+                    boolean removed = administration.removeProfile(profile);
+                    respond(client, removed ? 200 : 400, "application/json", removed ? new JSONObject().put("ok", true).toString()
+                            : error("Tento profil nejde smazat. Smazat jde jen profil vytvořený na TV."));
                 } else if ("/api/category/remove".equals(request.path)) {
                     if (administration == null) { respond(client, 404, "application/json", error("Správa není dostupná.")); return; }
                     String profile = data.optString("profile"), id = data.optString("id");

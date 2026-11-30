@@ -675,6 +675,12 @@ public final class MainActivity extends Activity {
             size.setMargins(dp(60), dp(10), dp(60), dp(10));
             content.addView(button, size);
         }
+        Button pin = button("🔒  Změnit PIN", NAVY);
+        pin.setOnClickListener(v -> changePin());
+        LinearLayout.LayoutParams pinSize = new LinearLayout.LayoutParams(dp(260), dp(52));
+        pinSize.gravity = Gravity.CENTER_HORIZONTAL;
+        pinSize.setMargins(0, dp(14), 0, 0);
+        content.addView(pin, pinSize);
         PhoneVideoServer server = phoneServer;
         String pc = server != null && server.isOpen() ? "   •   Správa obsahu z PC: " + server.origin() + "/" : "";
         TextView info = text("Verze " + installedVersion() + pc, 14, Color.GRAY);
@@ -683,6 +689,31 @@ public final class MainActivity extends Activity {
         content.addView(info, wide());
         render(scroll(content));
         add.requestFocus();
+    }
+
+    /** New parent PIN, typed twice. The parent area is already unlocked by the current PIN. */
+    private void changePin() {
+        EditText first = input("Nový PIN (4–8 číslic)");
+        first.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD);
+        new AlertDialog.Builder(this).setTitle("Změnit rodičovský PIN").setView(first)
+                .setPositiveButton("Další", (dialog, which) -> {
+                    String value = first.getText().toString();
+                    if (!value.matches("[0-9]{4,8}")) {
+                        Toast.makeText(this, "PIN musí mít 4 až 8 číslic.", Toast.LENGTH_LONG).show();
+                        return;
+                    }
+                    EditText again = input("Zopakujte nový PIN");
+                    again.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD);
+                    new AlertDialog.Builder(this).setTitle("Potvrdit nový PIN").setView(again)
+                            .setPositiveButton("Uložit", (d, w) -> {
+                                if (!value.equals(again.getText().toString())) {
+                                    Toast.makeText(this, "PINy se neshodují, PIN zůstal beze změny.", Toast.LENGTH_LONG).show();
+                                    return;
+                                }
+                                store.setPin(value);
+                                Toast.makeText(this, "PIN byl změněn.", Toast.LENGTH_LONG).show();
+                            }).setNegativeButton("Zrušit", null).show();
+                }).setNegativeButton("Zrušit", null).show();
     }
 
     private Button bigButton(String label, int color) {
@@ -774,6 +805,18 @@ public final class MainActivity extends Activity {
                     @Override public boolean removeCategory(String profile, String categoryId) {
                         return store.removeCategory(profile, categoryId);
                     }
+                    @Override public boolean removeProfile(String profile) {
+                        if (!store.removeProfile(profile)) return false;
+                        history.clear(profile);
+                        runOnUiThread(() -> {
+                            if (profile.equals(activeProfile)) {
+                                // The deleted profile is open on the TV: leave it for the profile tiles.
+                                if (nativePlayer != null || webView != null) closePlayer();
+                                showProfilePicker();
+                            } else if (onProfilePicker) showProfilePicker();
+                        });
+                        return true;
+                    }
                 }, -1, 32795, true)
                 .channels(ChannelIdentity::resolve, (profile, id, title) -> {
                     return store.addChannel(profile, id, title);
@@ -800,7 +843,7 @@ public final class MainActivity extends Activity {
             JSONArray profiles = new JSONArray();
             for (VideoStore.Profile meta : store.profiles())
                 profiles.put(new JSONObject().put("id", meta.id).put("name", meta.name).put("emoji", meta.emoji)
-                        .put("dative", meta.dative()));
+                        .put("dative", meta.dative()).put("custom", meta.custom));
             result.put("profiles", profiles);
             for (VideoStore.Profile meta : store.profiles()) {
                 String profile = meta.id;
