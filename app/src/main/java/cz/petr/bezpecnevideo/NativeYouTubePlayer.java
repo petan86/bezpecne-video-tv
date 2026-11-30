@@ -102,6 +102,10 @@ final class NativeYouTubePlayer extends FrameLayout {
     private boolean errorReported;
     private boolean endedReported;
     private Runnable upNextTick;
+    private static final long SEEK_STEP_MS = 10_000, SEEK_FAST_STEP_MS = 30_000;
+    private static final long SEEK_FAST_AFTER_MS = 10_000, SEEK_REPEAT_MS = 300;
+    /** When the current left/right hold started (0 = not holding), and when it last seeked. */
+    private long seekHoldStart, lastSeekAt;
 
     NativeYouTubePlayer(Context context, String videoId, double startSeconds, Listener listener) {
         super(context);
@@ -507,8 +511,10 @@ final class NativeYouTubePlayer extends FrameLayout {
             }
             return true;
         }
+        boolean horizontal = code == android.view.KeyEvent.KEYCODE_DPAD_LEFT || code == android.view.KeyEvent.KEYCODE_DPAD_RIGHT;
+        if (player != null && horizontal && handleSeekHold(event, code == android.view.KeyEvent.KEYCODE_DPAD_RIGHT)) return true;
         boolean navigation = code == android.view.KeyEvent.KEYCODE_DPAD_UP || code == android.view.KeyEvent.KEYCODE_DPAD_DOWN
-                || code == android.view.KeyEvent.KEYCODE_DPAD_LEFT || code == android.view.KeyEvent.KEYCODE_DPAD_RIGHT;
+                || horizontal;
         if (actions.getVisibility() != VISIBLE && player != null && navigation) {
             // First press only reveals the tiles, so it does not accidentally trigger an action.
             if (event.getAction() == android.view.KeyEvent.ACTION_DOWN) {
@@ -519,6 +525,43 @@ final class NativeYouTubePlayer extends FrameLayout {
         }
         scheduleHideActions();
         return super.dispatchKeyEvent(event);
+    }
+
+    /**
+     * Holding left/right seeks backward/forward: 10 s steps, 30 s steps after holding for 10 s.
+     * A short press keeps its usual meaning (reveal the tiles / move between them). Returns true when
+     * the event belonged to a hold and must not reach the tiles.
+     */
+    private boolean handleSeekHold(android.view.KeyEvent event, boolean forward) {
+        if (event.getAction() == android.view.KeyEvent.ACTION_UP) {
+            boolean wasSeeking = seekHoldStart != 0;
+            seekHoldStart = 0;
+            lastSeekAt = 0;
+            if (wasSeeking) {
+                postDelayed(() -> { if (player != null && player.isPlaying()) playerView.hideController(); },
+                        ACTIONS_HIDE_DELAY_MS);
+            }
+            return wasSeeking;
+        }
+        if (event.getAction() != android.view.KeyEvent.ACTION_DOWN || event.getRepeatCount() == 0) return false;
+        long now = android.os.SystemClock.uptimeMillis();
+        if (seekHoldStart == 0) {
+            seekHoldStart = now;
+            cancelUpNext();
+            // The hold is for seeking, so hide the tiles that the first press may have revealed.
+            removeCallbacks(hideActions);
+            actions.animate().cancel();
+            actions.setVisibility(GONE);
+        }
+        if (now - lastSeekAt < SEEK_REPEAT_MS) return true;
+        lastSeekAt = now;
+        long step = now - seekHoldStart >= SEEK_FAST_AFTER_MS ? SEEK_FAST_STEP_MS : SEEK_STEP_MS;
+        long duration = player.getDuration();
+        long target = player.getCurrentPosition() + (forward ? step : -step);
+        if (duration > 0) target = Math.min(target, Math.max(0, duration - 1000));
+        player.seekTo(Math.max(0, target));
+        playerView.showController();
+        return true;
     }
 
     private void showActions() {
