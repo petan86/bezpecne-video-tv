@@ -200,6 +200,22 @@ public class PhoneVideoServerTest {
             assertEquals(Collections.singletonList("p0a1b2c3d4e5f:16LuvR2CARA:Test"), saved);
         }
     }
+    @Test public void onlyCustomProfilesCanBeRemovedFromThePcPage() throws Exception {
+        List<String> removed = Collections.synchronizedList(new ArrayList<>());
+        PhoneVideoServer.Administration administration = new PhoneVideoServer.Administration() {
+            @Override public JSONObject list() { return new JSONObject(); }
+            @Override public boolean remove(String profile, String type, String id) { return false; }
+            @Override public boolean removeProfile(String profile) { removed.add(profile); return profile.startsWith("p"); }
+        };
+        try (PhoneVideoServer server = new PhoneVideoServer(InetAddress.getByName("127.0.0.1"), "<html>phone</html>", "// phone UI",
+                id -> new JSONObject(), (profile, id, title) -> true, administration, -1, 0, true)
+                .profiles(profile -> "matysek".equals(profile) || "p0a1b2c3d4e5f".equals(profile))) {
+            assertTrue(post(server, "/api/profile/remove", "{\"profile\":\"p0a1b2c3d4e5f\"}").startsWith("HTTP/1.1 200"));
+            assertTrue(post(server, "/api/profile/remove", "{\"profile\":\"matysek\"}").startsWith("HTTP/1.1 400"));
+            assertTrue(post(server, "/api/profile/remove", "{\"profile\":\"unknown\"}").startsWith("HTTP/1.1 400"));
+            assertEquals(java.util.Arrays.asList("p0a1b2c3d4e5f", "matysek"), removed);
+        }
+    }
     @Test public void closingSessionRevokesAccess() throws Exception {
         PhoneVideoServer server = server(new ArrayList<>());
         server.close();
