@@ -64,6 +64,35 @@ knihovně [youtube-official](youtube-official/):
 Některá videa autoři nepovolují přehrávat mimo YouTube; aplikace to oznámí. Bez
 přihlášeného YouTube Premium může přehrávač zobrazovat reklamy.
 
+## Stabilní a vývojová verze na jedné TV
+
+Aplikace má dvě varianty, které jdou nainstalovat vedle sebe:
+
+| Varianta | Větev | Název na TV | Balíček | Aktualizace z GitHubu | Port správy z PC |
+|---|---|---|---|---|---|
+| `stable` | `main` | Bezpečné video | `cz.petr.bezpecnevideo` | běžná vydání `vX.Y.Z` | 32795 |
+| `dev` | `develop` | Bezpečné video DEV (ikona s nápisem DEV) | `cz.petr.bezpecnevideo.dev` | jen předběžná vydání `vX.Y.Z-dev.N` | 32796 |
+
+- Každá varianta má **vlastní data**: profily, povolená videa, PIN i API klíč. DEV začíná
+  prázdná s výchozím PINem `2468`.
+- Stabilní aplikace předběžná (pre-release) vydání nevidí, takže ji DEV verze nikdy nepřepíše.
+- Sestavení: `gradlew :app:assembleStableDebug` nebo `gradlew :app:assembleDevDebug`.
+- Vydání DEV: zvýšit `devBuild` v `app/build.gradle.kts`, sestavit `assembleDevDebug` a na GitHubu
+  vytvořit **pre-release** s tagem `v<verze>-dev.<devBuild>` a přiloženým `app-dev-debug.apk`.
+- První instalace DEV na TV: stáhnout `app-dev-debug.apk` z GitHubu, např. aplikací
+  *Downloader*, nebo `adb install app-dev-debug.apk`. Další verze už nabídne aplikace sama.
+
+### Návrat ke starší verzi
+
+Android nedovolí běžnou instalací přejít na nižší verzi. Možnosti:
+
+1. **Vyzkoušet jen DEV:** když DEV nefunguje, stačí ji odinstalovat. Stabilní aplikace zůstane
+   beze změny.
+2. **Vrátit stabilní aplikaci a zachovat data:** stáhnout starší APK z GitHub Releases
+   a z počítače spustit `adb install -r -d app-debug.apk`. Funguje, protože jde o ladicí sestavení.
+3. **Bez počítače:** odinstalovat a nainstalovat starší APK. Tím se ale smažou profily,
+   povolená videa a PIN.
+
 ## Licence
 
 Projekt je distribuován pod GPL-3.0-or-later, viz [LICENSE.md](LICENSE.md). Používá

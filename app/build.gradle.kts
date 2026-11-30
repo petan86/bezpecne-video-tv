@@ -2,6 +2,9 @@ plugins {
     id("com.android.application")
 }
 
+// Raise for every DEV build published as a GitHub pre-release (tag v<versionName>-dev.<devBuild>).
+val devBuild = 1
+
 android {
     namespace = "cz.petr.bezpecnevideo"
     compileSdk = 36
@@ -12,6 +15,32 @@ android {
         targetSdk = 36
         versionCode = 42
         versionName = "0.5.0"
+    }
+
+    buildFeatures {
+        buildConfig = true
+        resValues = true
+    }
+
+    // "stable" is the app from main (same package as all earlier versions); "dev" is the develop
+    // build. They are separate apps, so both can be installed on one TV side by side.
+    flavorDimensions += "channel"
+    productFlavors {
+        create("stable") {
+            dimension = "channel"
+            resValue("string", "app_name", "Bezpečné video")
+            buildConfigField("String", "UPDATE_CHANNEL", "\"stable\"")
+            buildConfigField("int", "LAN_PORT", "32795")
+        }
+        create("dev") {
+            dimension = "channel"
+            applicationIdSuffix = ".dev"
+            versionNameSuffix = "-dev.$devBuild"
+            versionCode = 42 * 100 + devBuild
+            resValue("string", "app_name", "Bezpečné video DEV")
+            buildConfigField("String", "UPDATE_CHANNEL", "\"dev\"")
+            buildConfigField("int", "LAN_PORT", "32796")
+        }
     }
 
     buildTypes {

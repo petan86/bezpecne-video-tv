@@ -25,7 +25,9 @@ import java.net.URL;
 import java.util.concurrent.Executors;
 
 final class AppUpdater {
-    private static final String LATEST_RELEASE = "https://api.github.com/repos/petan86/bezpecne-video-tv/releases/latest";
+    private static final String REPOSITORY = "https://api.github.com/repos/petan86/bezpecne-video-tv/releases";
+    /** The stable app follows normal releases; the DEV app only GitHub pre-releases tagged "-dev". */
+    private static final boolean DEV = "dev".equals(BuildConfig.UPDATE_CHANNEL);
     private final Activity activity;
     private long downloadId = -1;
     private BroadcastReceiver receiver;
@@ -96,24 +98,41 @@ final class AppUpdater {
     }
 
     private Release loadLatestRelease() throws Exception {
-        HttpURLConnection connection = (HttpURLConnection) new URL(LATEST_RELEASE).openConnection();
+        String body = download(DEV ? REPOSITORY + "?per_page=30" : REPOSITORY + "/latest");
+        if (!DEV) return release(new JSONObject(body));
+        JSONArray releases = new JSONArray(body);
+        for (int i = 0; i < releases.length(); i++) {
+            JSONObject candidate = releases.getJSONObject(i);
+            if (candidate.optBoolean("prerelease") && !candidate.optBoolean("draft")
+                    && candidate.getString("tag_name").contains("-dev")) return release(candidate);
+        }
+        throw new IllegalStateException("Žádná vývojová verze");
+    }
+
+    private static String download(String address) throws Exception {
+        HttpURLConnection connection = (HttpURLConnection) new URL(address).openConnection();
         connection.setConnectTimeout(10000);
         connection.setReadTimeout(10000);
         connection.setRequestProperty("Accept", "application/vnd.github+json");
         connection.setRequestProperty("User-Agent", "BezpecneVideo-TV");
         if (connection.getResponseCode() != 200) throw new IllegalStateException("GitHub " + connection.getResponseCode());
         StringBuilder json = new StringBuilder();
-        try (BufferedReader reader = new BufferedReader(new InputStreamReader(connection.getInputStream()))) {
+        try (BufferedReader reader = new BufferedReader(new InputStreamReader(connection.getInputStream(), "UTF-8"))) {
             String line;
             while ((line = reader.readLine()) != null) json.append(line);
-        }
-        JSONObject root = new JSONObject(json.toString());
+        } finally { connection.disconnect(); }
+        return json.toString();
+    }
+
+    /** The APK of this channel: DEV takes the "-dev" APK, stable any other APK. */
+    private static Release release(JSONObject root) throws Exception {
         String tag = root.getString("tag_name");
         JSONArray assets = root.getJSONArray("assets");
         for (int i = 0; i < assets.length(); i++) {
             JSONObject asset = assets.getJSONObject(i);
             String name = asset.getString("name");
-            if (name.endsWith(".apk")) return new Release(tag, asset.getString("browser_download_url"), name);
+            if (name.endsWith(".apk") && name.contains("-dev") == DEV)
+                return new Release(tag, asset.getString("browser_download_url"), name);
         }
         throw new IllegalStateException("Release neobsahuje APK");
     }

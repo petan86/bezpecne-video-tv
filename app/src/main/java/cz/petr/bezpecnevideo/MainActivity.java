@@ -851,7 +851,7 @@ public final class MainActivity extends Activity {
                     @Override public boolean removeCategory(String profile, String categoryId) {
                         return store.removeCategory(profile, categoryId);
                     }
-                }, -1, 32795, true)
+                }, -1, BuildConfig.LAN_PORT, true)
                 .channels(link -> ChannelIdentity.resolve(link, OfficialYouTube.api(store.apiKey())), (profile, id, title) -> {
                     return store.addChannel(profile, id, title);
                 })
