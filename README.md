@@ -76,8 +76,10 @@ Wi-Fi hned uloží do TV.
   správy z PC v sekci *Sdílení z telefonu*.
 - Na TV to obsluhují `GET /api/share/profiles` (JSON), `GET /api/share/profiles.txt`
   (jména profilů, jedno na řádek) a `POST /api/share/add` s JSON `{"url": …, "profile": …}`
-  a hlavičkou `X-Bezpecne-Video: 1`. Odpověď je čitelná věta, například „✓ Přidáno – Matýsek: …“.
-- Stejně jako stránka správy z PC je sdílení otevřené všem zařízením v domácí síti.
+  a hlavičkou `X-Bezpecne-Video: <kód z TV>`. Odpověď je čitelná věta, například „✓ Přidáno – Matýsek: …“.
+- **Párování (DEV):** stránka správy z PC i sdílení z telefonu vyžadují šestimístný kód, který TV
+  ukazuje jen ve Správci (za PINem). Prohlížeč i telefon si ho pamatují. Tlačítko **Nový kód**
+  odpojí všechna dosud spárovaná zařízení. Po 10 chybných kódech se zadávání na minutu zablokuje.
 
 ## Stabilní a vývojová verze na jedné TV
 

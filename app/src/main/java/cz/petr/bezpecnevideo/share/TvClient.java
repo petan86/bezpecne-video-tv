@@ -26,12 +26,19 @@ final class TvClient {
         Result(boolean ok, String message) { this.ok = ok; this.message = message; }
     }
 
+    /** The TV refused the pairing code (wrong, missing, or too many attempts). */
+    static final class CodeRejected extends IOException {
+        CodeRejected(String message) { super(message); }
+    }
+
     private TvClient() { }
 
-    static List<Profile> profiles(String origin) throws IOException {
-        HttpURLConnection connection = open(origin + "/api/share/profiles");
+    static List<Profile> profiles(String origin, String code) throws IOException {
+        HttpURLConnection connection = open(origin + "/api/share/profiles", code);
         try {
-            if (connection.getResponseCode() != 200) throw new IOException("HTTP " + connection.getResponseCode());
+            int status = connection.getResponseCode();
+            if (status == 403 || status == 429) throw new CodeRejected(message(connection));
+            if (status != 200) throw new IOException("HTTP " + status);
             JSONArray items = new JSONObject(read(connection.getInputStream())).getJSONArray("profiles");
             List<Profile> profiles = new ArrayList<>();
             for (int i = 0; i < items.length(); i++) {
@@ -45,8 +52,8 @@ final class TvClient {
         } finally { connection.disconnect(); }
     }
 
-    static Result add(String origin, String link, String profileId) throws IOException {
-        HttpURLConnection connection = open(origin + "/api/share/add");
+    static Result add(String origin, String link, String profileId, String code) throws IOException {
+        HttpURLConnection connection = open(origin + "/api/share/add", code);
         try {
             byte[] body;
             try { body = new JSONObject().put("url", link).put("profile", profileId).toString().getBytes(StandardCharsets.UTF_8); }
@@ -54,18 +61,28 @@ final class TvClient {
             connection.setRequestMethod("POST");
             connection.setDoOutput(true);
             connection.setRequestProperty("Content-Type", "application/json");
-            connection.setRequestProperty("X-Bezpecne-Video", "1");
             connection.setFixedLengthStreamingMode(body.length);
             try (OutputStream output = connection.getOutputStream()) { output.write(body); }
             int status = connection.getResponseCode();
+            if (status == 403 || status == 429) throw new CodeRejected(message(connection));
             InputStream input = status >= 400 ? connection.getErrorStream() : connection.getInputStream();
             String message = input == null ? "" : read(input);
             return new Result(status == 200, message.isEmpty() ? "TV odpověděla chybou " + status + "." : message);
         } finally { connection.disconnect(); }
     }
 
-    private static HttpURLConnection open(String address) throws IOException {
+    private static String message(HttpURLConnection connection) {
+        try {
+            InputStream error = connection.getErrorStream();
+            String text = error == null ? "" : read(error);
+            return text.isEmpty() ? "TV kód nepřijala." : text;
+        } catch (IOException ignored) { return "TV kód nepřijala."; }
+    }
+
+    private static HttpURLConnection open(String address, String code) throws IOException {
         HttpURLConnection connection = (HttpURLConnection) new URL(address).openConnection();
+        // Without a pairing code on the TV, "1" marks the request as coming from the share app.
+        connection.setRequestProperty("X-Bezpecne-Video", code == null || code.isEmpty() ? "1" : code);
         connection.setConnectTimeout(5000);
         connection.setReadTimeout(15000);
         connection.setInstanceFollowRedirects(false);

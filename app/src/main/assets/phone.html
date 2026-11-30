@@ -67,6 +67,11 @@ background:rgba(0,0,0,.75);font-size:20px;line-height:34px;font-weight:700;color
 <div class="brand">▶ BEZPEČNÉ VIDEO</div>
 <h1>Přidat video nebo kanál dětem</h1>
 <p>Na YouTube zvol <strong>Sdílet → Kopírovat odkaz</strong> a vlož ho sem. Funguje i odkaz na celý kanál (např. youtube.com/@nazev nebo youtube.com/channel/UC…). Tuto stránku můžeš nechat otevřenou při hledání dalších videí.</p>
+<form id="pairing" hidden>
+<label for="pairCode">Kód z TV</label>
+<input id="pairCode" name="pairCode" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="123 456" required>
+<button type="submit">Spárovat</button>
+</form>
 <form id="lookup">
 <label for="url">Odkaz na video nebo kanál</label>
 <input id="url" name="url" type="text" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="2048" placeholder="https://youtu.be/…" required>
@@ -91,20 +96,20 @@ background:rgba(0,0,0,.75);font-size:20px;line-height:34px;font-weight:700;color
 <section class="manage wide" id="sharing"><h2>Sdílení z telefonu</h2>
 <p>Video najdeš v běžné aplikaci YouTube, dáš <strong>Sdílet → Bezpečné video</strong>, vybereš profil a video je hned v TV. Telefon musí být na stejné domácí Wi-Fi. API klíč není potřeba. Doporučení: v routeru nastav televizi pevnou IP adresu, ať se adresa nemění.</p>
 <h3>Android</h3>
-<p>Do telefonu nainstaluj <strong>stejnou aplikaci jako na TV</strong> (APK z <a href="https://github.com/petan86/bezpecne-video-tv/releases" target="_blank" rel="noopener noreferrer">GitHub Releases</a>). V telefonu se sama přepne do režimu sdílení a televizi najde sama. Kdyby ji nenašla, zadej v ní adresu <code class="origin">http://…</code>.</p>
+<p>Do telefonu nainstaluj <strong>stejnou aplikaci jako na TV</strong> (APK z <a href="https://github.com/petan86/bezpecne-video-tv/releases" target="_blank" rel="noopener noreferrer">GitHub Releases</a>). V telefonu se sama přepne do režimu sdílení a televizi najde sama. Při prvním sdílení si řekne o kód z TV (Správce). Kdyby televizi nenašla, zadej v ní adresu <code class="origin">http://…</code>.</p>
 <h3>iPhone – zkratka (jednou nastavit, asi 3 minuty)</h3>
 <ol class="steps">
 <li>Otevři aplikaci <strong>Zkratky</strong> → <strong>+</strong> a zkratku pojmenuj <em>Bezpečné video</em>.</li>
 <li>Klepni na <strong>ⓘ</strong> (Podrobnosti) a zapni <strong>Zobrazit v nabídce Sdílet</strong>. Jako vstup nech <em>URL</em> a <em>Text</em>.</li>
-<li>Přidej akci <strong>Získat obsah URL</strong> s adresou <code><span class="origin">http://…</span>/api/share/profiles.txt</code>.</li>
+<li>Přidej akci <strong>Získat obsah URL</strong> s adresou <code><span class="origin">http://…</span>/api/share/profiles.txt</code>. Rozbal <strong>Zobrazit více</strong> a přidej hlavičku <code>X-Bezpecne-Video</code> = <strong>kód z TV</strong> (Správce, dole „Kód pro telefon a PC“).</li>
 <li>Přidej akci <strong>Rozdělit text</strong> → podle <em>Nových řádků</em>.</li>
 <li>Přidej akci <strong>Vybrat ze seznamu</strong>, výzva: <em>Do jakého profilu?</em></li>
 <li>Přidej akci <strong>Získat obsah URL</strong> s adresou <code><span class="origin">http://…</span>/api/share/add</code>. Rozbal <strong>Zobrazit více</strong>:
-metoda <strong>POST</strong>; hlavička <code>X-Bezpecne-Video</code> = <code>1</code>; tělo <strong>JSON</strong> s položkami
+metoda <strong>POST</strong>; hlavička <code>X-Bezpecne-Video</code> = <strong>kód z TV</strong>; tělo <strong>JSON</strong> s položkami
 <code>url</code> = <em>Vstup zkratky</em> a <code>profile</code> = <em>Vybraná položka</em>.</li>
 <li>Přidej akci <strong>Zobrazit oznámení</strong> s proměnnou <em>Obsah URL</em>. Tam se ukáže „✓ Přidáno – …“.</li>
 </ol>
-<p class="hint">Při prvním použití se iPhone zeptá na přístup k místní síti. Povol ho.</p>
+<p class="hint">Při prvním použití se iPhone zeptá na přístup k místní síti. Povol ho. Když na TV vytvoříš nový kód, přepiš ho v obou akcích.</p>
 </section>
 <section class="manage wide"><h2>Povolený obsah</h2><p>Povolené kanály a ručně povolená videa. Odebrání se ihned uloží do TV.</p>
 <button id="refresh" class="secondary" type="button" style="max-width:520px">Obnovit seznam</button>

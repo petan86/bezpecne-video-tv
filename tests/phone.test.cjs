@@ -9,16 +9,18 @@ function setup(hasToken = true, direct = false, list = null) {
         addEventListener(event, fn) { this.events[event] = fn; }, append(...children) { this.children = (this.children || []).concat(children); },
         scrollIntoView() {}, focus() {}
     }]));
-    const selectedProfile = {value: 'filipek'}, requests = [], stored = new Map();
+    const selectedProfile = {value: 'filipek'}, requests = [], stored = new Map(), kept = new Map();
     let fail = false;
     const context = vm.createContext({document: {getElementById: id => nodes.get(id), querySelector: () => selectedProfile,
         createElement: () => ({events: {}, addEventListener(event, fn) { this.events[event] = fn; }, append(...children) { this.children = children; }})},
         location: {hash: hasToken ? '#' + 'a'.repeat(32) : ''}, history: {replaceState() {}},
-        sessionStorage: {setItem: (k, v) => stored.set(k, v), getItem: k => stored.get(k)},
+        sessionStorage: {setItem: (k, v) => stored.set(k, v), getItem: k => stored.get(k), removeItem: k => stored.delete(k)},
+        localStorage: {setItem: (k, v) => kept.set(k, v), getItem: k => kept.get(k), removeItem: k => kept.delete(k)},
         setTimeout, clearTimeout, AbortController, TypeError, Set, confirm: () => true,
         fetch: async (path, options) => {
             requests.push({path, ...options});
             if (fail) throw new TypeError('network');
+            if (path === '/api/pair') return {ok: true, status: 200, json: async () => ({token: 'c'.repeat(32)})};
             return {ok: true, json: async () => path.endsWith('preview')
                 ? (JSON.parse(options.body).url.includes('/channel/')
                     ? {type: 'channel', id: 'UCzkzjvNIraULEHRBseee5cQ', title: 'Test channel'}
@@ -27,7 +29,7 @@ function setup(hasToken = true, direct = false, list = null) {
         }
     });
     vm.runInContext(direct ? script.replaceAll('__LAN_SESSION_TOKEN__', 'b'.repeat(32)) : script, context);
-    return {nodes, requests, fail: () => fail = true, context};
+    return {nodes, requests, fail: () => fail = true, context, kept};
 }
 (async () => {
     const t = setup();
@@ -78,5 +80,16 @@ function setup(hasToken = true, direct = false, list = null) {
     await buttons[0].events.click();
     const removal = custom.requests.find(request => request.path === '/api/profile/remove');
     assert.equal(JSON.parse(removal.body).profile, 'p0a1b2c3d4e5f');
-    console.log('Phone UI tests passed: profile removal, preview, channel link, explicit profile, authorization, reset, missing session, network error.');
+    const pairing = setup(false);
+    assert.equal(pairing.nodes.get('pairing').hidden, false, 'without a session the page asks for the TV code');
+    assert.equal(pairing.nodes.get('previewButton').disabled, true);
+    pairing.nodes.get('pairCode').value = '123 456';
+    await pairing.nodes.get('pairing').events.submit({preventDefault() {}});
+    assert.equal(JSON.parse(pairing.requests.find(r => r.path === '/api/pair').body).code, '123456');
+    assert.equal(pairing.kept.get('pairCode'), '123456', 'the code is remembered for the next visit');
+    assert.equal(pairing.nodes.get('previewButton').disabled, false);
+    pairing.nodes.get('url').value = 'https://youtu.be/16LuvR2CARA';
+    await pairing.nodes.get('lookup').events.submit({preventDefault() {}});
+    assert.equal(pairing.requests.find(r => r.path.endsWith('/preview')).headers.Authorization, 'Bearer ' + 'c'.repeat(32));
+    console.log('Phone UI tests passed: pairing, profile removal, preview, channel link, explicit profile, authorization, reset, missing session, network error.');
 })().catch(error => { console.error(error); process.exitCode = 1; });

@@ -71,12 +71,42 @@ public final class ShareActivity extends Activity {
                 .show();
     }
 
+    static String code(android.content.Context context, String origin) {
+        return context.getSharedPreferences(PREFS, MODE_PRIVATE).getString("code:" + origin, "");
+    }
+
+    static void saveCode(android.content.Context context, String origin, String code) {
+        context.getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString("code:" + origin, code).apply();
+    }
+
+    /** The TV asks for its pairing code (Správce → "Kód pro telefon a PC"); asked once per TV. */
+    private void askCode(Tv tv, String reason, Runnable then) {
+        EditText code = new EditText(this);
+        code.setInputType(InputType.TYPE_CLASS_NUMBER);
+        code.setHint("123456");
+        dialog().setTitle("Kód z TV")
+                .setMessage(reason + "\n\nKód najdeš na TV ve Správci, dole „Kód pro telefon a PC“. Zadává se jen jednou.")
+                .setView(code)
+                .setPositiveButton("Pokračovat", (d, which) -> {
+                    saveCode(this, tv.origin, code.getText().toString().replace(" ", ""));
+                    then.run();
+                })
+                .setNegativeButton("Zrušit", (d, which) -> finish())
+                .show();
+    }
+
     private void loadProfiles(Tv tv) {
         showProgress("Načítám profily…");
         network.execute(() -> {
             try {
-                List<TvClient.Profile> profiles = TvClient.profiles(tv.origin);
+                List<TvClient.Profile> profiles = TvClient.profiles(tv.origin, code(this, tv.origin));
                 runOnUiThread(() -> chooseProfile(tv, profiles));
+            } catch (TvClient.CodeRejected rejected) {
+                runOnUiThread(() -> {
+                    hideProgress();
+                    String reason = code(this, tv.origin).isEmpty() ? tv.name + " chce kód pro spárování." : rejected.getMessage();
+                    askCode(tv, reason, () -> loadProfiles(tv));
+                });
             } catch (Exception error) {
                 runOnUiThread(() -> { hideProgress(); askAddress(tv.name + " neodpovídá."); });
             }
@@ -98,7 +128,8 @@ public final class ShareActivity extends Activity {
         showProgress("Posílám do TV…");
         network.execute(() -> {
             TvClient.Result result;
-            try { result = TvClient.add(tv.origin, link, profile.id); }
+            try { result = TvClient.add(tv.origin, link, profile.id, code(this, tv.origin)); }
+            catch (TvClient.CodeRejected rejected) { result = new TvClient.Result(false, rejected.getMessage()); }
             catch (Exception error) { result = new TvClient.Result(false, "TV neodpovídá. Je zapnutá a na stejné Wi-Fi?"); }
             TvClient.Result shown = result;
             runOnUiThread(() -> {

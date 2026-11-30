@@ -16,7 +16,7 @@ import java.util.concurrent.Executors;
 /** The launcher screen: explains sharing and lets the parent find or type in the TV address. */
 public final class SetupActivity extends Activity {
     private TextView status;
-    private EditText address;
+    private EditText address, code;
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
@@ -31,7 +31,8 @@ public final class SetupActivity extends Activity {
                 + "3. Vyber profil. Video se hned objeví v TV.\n\n"
                 + "Na TV i v telefonu je stejná aplikace. Telefon musí být na stejné Wi-Fi jako televize "
                 + "a aplikace Bezpečné video musí na TV běžet. "
-                + "Televizi najdu sám. Kdyby ne, zadej níže adresu z TV (Správce, úplně dole).", 16);
+                + "Televizi najdu sám. Při prvním sdílení se zeptám na kód z TV (Správce, dole „Kód pro telefon a PC“). "
+                + "Kdyby se televize nenašla, zadej níže její adresu a kód.", 16);
         Button find = new Button(this);
         find.setText("Najít televize v síti");
         find.setOnClickListener(v -> findTvs());
@@ -40,6 +41,9 @@ public final class SetupActivity extends Activity {
         address.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         address.setHint("Adresa TV, např. 192.168.1.20:32795");
         address.setText(getSharedPreferences(ShareActivity.PREFS, MODE_PRIVATE).getString("manual", "").replace("http://", ""));
+        code = new EditText(this);
+        code.setInputType(InputType.TYPE_CLASS_NUMBER);
+        code.setHint("Kód z TV (Správce, dole), např. 123456");
         Button save = new Button(this);
         save.setText("Uložit a vyzkoušet adresu");
         save.setOnClickListener(v -> saveAddress());
@@ -47,7 +51,7 @@ public final class SetupActivity extends Activity {
         update.setText("Zkontrolovat aktualizaci aplikace");
         update.setOnClickListener(v -> new cz.petr.bezpecnevideo.AppUpdater(this).checkAndInstall());
         TextView version = text("Verze " + version(), 13);
-        for (android.view.View view : new android.view.View[]{title, help, find, status, address, save, update, version})
+        for (android.view.View view : new android.view.View[]{title, help, find, status, address, code, save, update, version})
             content.addView(view, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         ScrollView scroll = new ScrollView(this);
         scroll.addView(content);
@@ -74,13 +78,18 @@ public final class SetupActivity extends Activity {
             return;
         }
         getSharedPreferences(ShareActivity.PREFS, MODE_PRIVATE).edit().putString("manual", origin).apply();
+        String typedCode = code.getText().toString().replace(" ", "");
+        if (!typedCode.isEmpty()) ShareActivity.saveCode(this, origin, typedCode);
+        String usedCode = ShareActivity.code(this, origin);
         status.setText("Zkouším " + origin + "…");
         Executors.newSingleThreadExecutor().execute(() -> {
             String result;
             try {
                 StringBuilder names = new StringBuilder();
-                for (TvClient.Profile profile : TvClient.profiles(origin)) names.append(names.length() == 0 ? "" : ", ").append(profile.label.trim());
+                for (TvClient.Profile profile : TvClient.profiles(origin, usedCode)) names.append(names.length() == 0 ? "" : ", ").append(profile.label.trim());
                 result = "✓ TV odpovídá. Profily: " + names;
+            } catch (TvClient.CodeRejected rejected) {
+                result = "TV odpovídá, ale chce kód z TV: " + rejected.getMessage();
             } catch (Exception error) {
                 result = "TV na této adrese neodpovídá. Je zapnutá a na stejné Wi-Fi?";
             }

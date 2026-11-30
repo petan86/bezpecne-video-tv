@@ -46,7 +46,27 @@ function showProfiles(list) {
     if (!document.querySelector('input[name=profile]:checked')) box.querySelector('input').checked = true;
 }
 function message(text, kind = '') { status.textContent = text; status.className = kind; }
-async function api(path, data) {
+function savedCode() { try { return localStorage.getItem('pairCode') || ''; } catch (_) { return ''; } }
+/** Exchanges the code shown on the TV (Správce) for a session; the code is remembered in this browser. */
+async function pairWith(code) {
+    const response = await fetch('/api/pair', {method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({code}), cache: 'no-store'});
+    const result = await response.json();
+    if (!response.ok) {
+        if (response.status === 403) try { localStorage.removeItem('pairCode'); } catch (_) { }
+        throw new Error(result.error || 'Kód nesouhlasí.');
+    }
+    token = result.token;
+    try { sessionStorage.setItem('parentSession', token); localStorage.setItem('pairCode', code); } catch (_) { }
+}
+function showPairing(text) {
+    const form = byId('pairing');
+    if (!form) return false;
+    form.hidden = false; byId('previewButton').disabled = true;
+    message(text, 'error');
+    return true;
+}
+async function api(path, data, retried = false) {
     const abort = new AbortController();
     const timeout = setTimeout(() => abort.abort(), 15000);
     try {
@@ -54,6 +74,17 @@ async function api(path, data) {
             'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token
         }, body: JSON.stringify(data), signal: abort.signal, cache: 'no-store'});
         const result = await response.json();
+        if (response.status === 403 && byId('pairing')) {
+            // The TV restarted (new session) or a new code was issued: pair again with the saved code once.
+            token = '';
+            try { sessionStorage.removeItem('parentSession'); } catch (_) { }
+            const code = savedCode();
+            if (!retried && code) {
+                try { await pairWith(code); return await api(path, data, true); } catch (_) { }
+            }
+            showPairing('Zadej kód z TV (Správce, dole „Kód pro telefon a PC“).');
+            throw new Error(result.error || 'Je potřeba kód z TV.');
+        }
         if (!response.ok) throw new Error(result.error || 'Požadavek se nepodařilo dokončit.');
         return result;
     } catch (error) {
@@ -250,7 +281,21 @@ byId('refresh').addEventListener('click', loadManaged);
 // Fill this TV's address into the sharing instructions.
 if (typeof document.querySelectorAll === 'function')
     document.querySelectorAll('.origin').forEach(node => { node.textContent = location.origin; });
-if (!token) {
+const pairingForm = byId('pairing');
+if (pairingForm) pairingForm.addEventListener('submit', async event => {
+    event.preventDefault();
+    try {
+        await pairWith(byId('pairCode').value.replace(/\s/g, ''));
+        pairingForm.hidden = true; byId('previewButton').disabled = false;
+        message('✓ Spárováno. Tento prohlížeč si kód pamatuje.', 'success');
+        loadManaged();
+    } catch (error) { message(error.message, 'error'); }
+});
+async function start() {
+    if (!token && savedCode()) { try { await pairWith(savedCode()); } catch (_) { } }
+    if (token) { loadManaged(); return; }
+    if (showPairing('Zadej kód z TV. Najdeš ho ve Správci dole („Kód pro telefon a PC“). Zadává se jen jednou.')) return;
     byId('previewButton').disabled = true;
     message('Nejprve v rodičovské správě na TV otevři „Přidat video z mobilu“ a naskenuj QR kód.', 'error');
-} else loadManaged();
+}
+start();

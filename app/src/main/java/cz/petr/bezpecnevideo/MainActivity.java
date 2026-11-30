@@ -783,6 +783,25 @@ public final class MainActivity extends Activity {
         pinSize.gravity = Gravity.CENTER_HORIZONTAL;
         pinSize.setMargins(0, dp(14), 0, 0);
         content.addView(pin, pinSize);
+        // Pairing code for the PC page and phones; visible only here, behind the parent PIN.
+        String code = store.pairingCode();
+        LinearLayout pairing = new LinearLayout(this);
+        pairing.setGravity(Gravity.CENTER);
+        TextView codeText = title("Kód pro telefon a PC:  " + code.substring(0, 3) + " " + code.substring(3), 20);
+        Button newCode = button("Nový kód", NAVY);
+        newCode.setOnClickListener(v -> new AlertDialog.Builder(this).setTitle("Vytvořit nový kód?")
+                .setMessage("Telefony, zkratky v iPhonu a prohlížeče s dosavadním kódem přestanou fungovat, dokud nezadáte nový kód.")
+                .setPositiveButton("Nový kód", (dialog, which) -> {
+                    store.newPairingCode();
+                    if (phoneServer != null) phoneServer.rotateToken();
+                    showParentArea();
+                }).setNegativeButton("Zrušit", null).show());
+        pairing.addView(codeText, new LinearLayout.LayoutParams(-2, -2));
+        LinearLayout.LayoutParams newCodeSize = new LinearLayout.LayoutParams(dp(150), dp(48));
+        newCodeSize.setMargins(dp(18), 0, 0, 0);
+        pairing.addView(newCode, newCodeSize);
+        content.addView(space(10));
+        content.addView(pairing, wide());
         PhoneVideoServer server = phoneServer;
         String pc = server != null && server.isOpen() ? "   •   Správa obsahu z PC: " + server.origin() + "/" : "";
         TextView info = text("Verze " + installedVersion() + pc, 14, Color.GRAY);
@@ -919,7 +938,8 @@ public final class MainActivity extends Activity {
                         });
                         return true;
                     }
-                }, -1, BuildConfig.LAN_PORT, true)
+                }, -1, BuildConfig.LAN_PORT, false)
+                .pairing(store::pairingCode)
                 .channels(link -> ChannelIdentity.resolve(link, OfficialYouTube.api(store.apiKey())), (profile, id, title) -> {
                     return store.addChannel(profile, id, title);
                 })

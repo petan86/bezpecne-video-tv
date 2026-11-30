@@ -224,6 +224,20 @@ final class VideoStore {
         saveChannels(profile, current);
     }
 
+    /** Six-digit code that pairs browsers and phones with this TV; created on first use. */
+    synchronized String pairingCode() {
+        String code = prefs.getString("pairing_code", "");
+        if (code.matches("[0-9]{6}")) return code;
+        return newPairingCode();
+    }
+
+    /** Issues a new pairing code; devices paired with the old one must enter the new one. */
+    synchronized String newPairingCode() {
+        String code = String.format(java.util.Locale.ROOT, "%06d", new SecureRandom().nextInt(1_000_000));
+        prefs.edit().putString("pairing_code", code).apply();
+        return code;
+    }
+
     boolean checkPin(String pin) {
         String salt = prefs.getString("pin_salt", "");
         return prefs.getString("pin_hash", "").equals(hash(pin, salt));

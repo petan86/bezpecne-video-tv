@@ -108,6 +108,51 @@ public class PhoneVideoServerTest {
                     "matysek:UCzkzjvNIraULEHRBseee5cQ:Kanál"), saved);
         }
     }
+    private String shareWithCode(PhoneVideoServer server, String method, String path, String body, String code) throws Exception {
+        URI uri = URI.create(server.origin());
+        byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+        String headers = method + " " + path + " HTTP/1.1\r\nHost: " + uri.getAuthority() + "\r\nContent-Type: application/json\r\n"
+                + "X-Bezpecne-Video: " + code + "\r\nContent-Length: " + bytes.length + "\r\n\r\n";
+        try (Socket socket = new Socket(uri.getHost(), uri.getPort())) {
+            socket.setSoTimeout(3000);
+            socket.getOutputStream().write(headers.getBytes(StandardCharsets.US_ASCII));
+            socket.getOutputStream().write(bytes);
+            ByteArrayOutputStream result = new ByteArrayOutputStream();
+            byte[] buffer = new byte[4096]; int length;
+            while ((length = socket.getInputStream().read(buffer)) >= 0) result.write(buffer, 0, length);
+            return result.toString("UTF-8");
+        }
+    }
+    @Test public void pairingCodeGuardsSharingAndBrowserSessions() throws Exception {
+        List<String> saved = Collections.synchronizedList(new ArrayList<>());
+        try (PhoneVideoServer server = shareServer(saved).pairing(() -> "123456")) {
+            String host = URI.create(server.origin()).getAuthority();
+            assertTrue(share(server, "GET", "/api/share/profiles.txt", "", true).startsWith("HTTP/1.1 403"));
+            assertTrue(shareWithCode(server, "GET", "/api/share/profiles.txt", "", "123456").startsWith("HTTP/1.1 200"));
+            assertTrue(shareWithCode(server, "POST", "/api/share/add",
+                    "{\"url\":\"https://youtu.be/16LuvR2CARA\",\"profile\":\"Matýsek\"}", "123 456").startsWith("HTTP/1.1 200"));
+            assertEquals(1, saved.size());
+            String wrong = request(server, "POST", "/api/pair", "{\"code\":\"000000\"}", "", server.origin(), host);
+            assertTrue(wrong.startsWith("HTTP/1.1 403"));
+            String paired = request(server, "POST", "/api/pair", "{\"code\":\"123456\"}", "", server.origin(), host);
+            assertTrue(paired.startsWith("HTTP/1.1 200"));
+            String token = new JSONObject(paired.substring(paired.indexOf("\r\n\r\n") + 4)).getString("token");
+            assertTrue(request(server, "POST", "/api/list", "{}", "Bearer " + token, server.origin(), host).startsWith("HTTP/1.1 200"));
+            assertTrue("pairing needs the page's own origin", request(server, "POST", "/api/pair", "{\"code\":\"123456\"}", "",
+                    "https://attacker.invalid", host).startsWith("HTTP/1.1 403"));
+            server.rotateToken();
+            assertTrue("a new code ends old sessions",
+                    request(server, "POST", "/api/list", "{}", "Bearer " + token, server.origin(), host).startsWith("HTTP/1.1 403"));
+        }
+    }
+    @Test public void tenWrongCodesLockCodeChecksForAMinute() throws Exception {
+        try (PhoneVideoServer server = shareServer(new ArrayList<>()).pairing(() -> "123456")) {
+            for (int i = 0; i < 10; i++)
+                assertTrue(shareWithCode(server, "GET", "/api/share/profiles", "", String.format("%06d", i)).startsWith("HTTP/1.1 403"));
+            assertTrue("even the right code waits after ten wrong ones",
+                    shareWithCode(server, "GET", "/api/share/profiles", "", "123456").startsWith("HTTP/1.1 429"));
+        }
+    }
     @Test public void sharingRejectsMissingHeaderUnknownProfileAndForeignLinks() throws Exception {
         List<String> saved = Collections.synchronizedList(new ArrayList<>());
         try (PhoneVideoServer server = shareServer(saved)) {

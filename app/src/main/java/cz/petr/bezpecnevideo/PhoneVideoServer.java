@@ -44,7 +44,15 @@ final class PhoneVideoServer implements AutoCloseable {
     private volatile java.util.function.Predicate<String> profileCheck =
             profile -> "matysek".equals(profile) || "filipek".equals(profile) || "hudba".equals(profile);
     private final ServerSocket listener;
-    private final String html, script, token, host;
+    private final String html, script, host;
+    /** Session token of browser pages; replaced when the parent issues a new pairing code. */
+    private volatile String token;
+    /** Pairing code shown in the TV parent area; null = home network is trusted (no code). */
+    private volatile java.util.function.Supplier<String> pairingCode;
+    private int failedCodes;
+    private long codesLockedUntil;
+    private static final int MAX_FAILED_CODES = 10;
+    private static final long CODE_LOCK_MS = 60_000;
     private final Lookup lookup;
     private final Save save;
     private final Administration administration;
@@ -92,6 +100,39 @@ final class PhoneVideoServer implements AutoCloseable {
         channelLookup = lookup; channelSave = save; return this;
     }
 
+    /**
+     * Requires the TV's pairing code: browsers exchange it at /api/pair for the session token, the
+     * phone share clients send it in X-Bezpecne-Video. Ten wrong codes lock code checks for a minute.
+     */
+    PhoneVideoServer pairing(java.util.function.Supplier<String> code) {
+        pairingCode = code; return this;
+    }
+
+    /** Invalidates all browser sessions, e.g. after a new pairing code was issued. */
+    void rotateToken() {
+        byte[] bytes = new byte[24]; new SecureRandom().nextBytes(bytes);
+        token = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
+    }
+
+    private enum CodeCheck { OK, WRONG, LOCKED }
+
+    private synchronized CodeCheck checkCode(String given) {
+        long now = System.nanoTime();
+        if (codesLockedUntil != 0 && now < codesLockedUntil) return CodeCheck.LOCKED;
+        java.util.function.Supplier<String> supplier = pairingCode;
+        String expected = supplier == null ? null : supplier.get();
+        if (expected != null && given != null && MessageDigest.isEqual(
+                expected.getBytes(StandardCharsets.UTF_8), given.trim().replace(" ", "").getBytes(StandardCharsets.UTF_8))) {
+            failedCodes = 0; codesLockedUntil = 0;
+            return CodeCheck.OK;
+        }
+        if (++failedCodes >= MAX_FAILED_CODES) {
+            failedCodes = 0;
+            codesLockedUntil = now + TimeUnit.MILLISECONDS.toNanos(CODE_LOCK_MS);
+        }
+        return CodeCheck.WRONG;
+    }
+
     /** Accepts profiles the parent created on the TV (default: the three original profiles). */
     PhoneVideoServer profiles(java.util.function.Predicate<String> check) {
         profileCheck = check; return this;
@@ -130,6 +171,7 @@ final class PhoneVideoServer implements AutoCloseable {
                     respond(client, 200, "text/javascript", script); return;
                 }
                 if (!"POST".equals(request.method)) { respond(client, 405, "text/plain", "Method not allowed"); return; }
+                if ("/api/pair".equals(request.path)) { pair(client, request); return; }
                 String authorization = request.headers.getOrDefault("authorization", "");
                 if (!origin().equals(request.headers.get("origin")) || !MessageDigest.isEqual(
                         ("Bearer " + token).getBytes(StandardCharsets.UTF_8), authorization.getBytes(StandardCharsets.UTF_8))) {
@@ -229,6 +271,19 @@ final class PhoneVideoServer implements AutoCloseable {
         finally { clients.remove(socket); }
     }
 
+    /** Browser page: exchanges the pairing code shown on the TV for this server's session token. */
+    private void pair(Socket client, Request request) throws Exception {
+        if (pairingCode == null) { respond(client, 404, "application/json", error("Párování není zapnuté.")); return; }
+        if (!origin().equals(request.headers.get("origin"))
+                || !"application/json".equals(request.headers.getOrDefault("content-type", "").split(";", 2)[0].trim())) {
+            respond(client, 403, "application/json", error("Neplatný požadavek.")); return;
+        }
+        CodeCheck check = checkCode(new JSONObject(request.body).optString("code"));
+        if (check == CodeCheck.LOCKED) { respond(client, 429, "application/json", error("Příliš mnoho chybných pokusů. Zkuste to za minutu.")); return; }
+        if (check == CodeCheck.WRONG) { respond(client, 403, "application/json", error("Kód nesouhlasí. Najdete ho na TV ve Správci.")); return; }
+        respond(client, 200, "application/json", new JSONObject().put("token", token).toString());
+    }
+
     /**
      * Sharing from the YouTube app on a phone (iPhone shortcut or the Android share app). Not a browser,
      * so no session token: writes require the custom header X-Bezpecne-Video: 1, which a web page from
@@ -236,6 +291,14 @@ final class PhoneVideoServer implements AutoCloseable {
      */
     private void handleShare(Socket client, Request request) throws Exception {
         if (administration == null) { respond(client, 404, "text/plain", "Sdílení není dostupné."); return; }
+        if (pairingCode != null) {
+            CodeCheck check = checkCode(request.headers.get("x-bezpecne-video"));
+            if (check == CodeCheck.LOCKED) { respond(client, 429, "text/plain", "Příliš mnoho chybných pokusů. Zkuste to za minutu."); return; }
+            if (check == CodeCheck.WRONG) {
+                respond(client, 403, "text/plain", "Chybí nebo nesouhlasí kód z TV (Správce). Pošlete ho v hlavičce X-Bezpecne-Video.");
+                return;
+            }
+        }
         JSONArray profiles = administration.list().optJSONArray("profiles");
         if (profiles == null) profiles = new JSONArray()
                 .put(new JSONObject().put("id", "matysek").put("name", "Matýsek").put("emoji", "🦊"))
@@ -260,7 +323,7 @@ final class PhoneVideoServer implements AutoCloseable {
         if (!"POST".equals(request.method) || !"/api/share/add".equals(request.path)) {
             respond(client, 404, "text/plain", "Neznámá akce."); return;
         }
-        if (!"1".equals(request.headers.get("x-bezpecne-video"))) {
+        if (pairingCode == null && !"1".equals(request.headers.get("x-bezpecne-video"))) {
             respond(client, 403, "text/plain", "Chybí hlavička X-Bezpecne-Video: 1."); return;
         }
         if (!"application/json".equals(request.headers.getOrDefault("content-type", "").split(";", 2)[0].trim())) {
