@@ -3,7 +3,7 @@ plugins {
 }
 
 // Raise for every DEV build published as a GitHub pre-release (tag v<versionName>-dev.<devBuild>).
-val devBuild = 2
+val devBuild = 3
 
 android {
     namespace = "cz.petr.bezpecnevideo"
