@@ -154,6 +154,28 @@ public class PhoneVideoServerTest {
             assertTrue(request(server, "GET", "/share.js", "", "", "", host).endsWith("// share"));
         }
     }
+    @Test public void pairedDevicesSyncTheLibraryWithTheCode() throws Exception {
+        List<String> applied = Collections.synchronizedList(new ArrayList<>());
+        try (PhoneVideoServer server = shareServer(new ArrayList<>()).pairing(() -> "123456").sync(new PhoneVideoServer.Sync() {
+                @Override public JSONObject state() throws Exception { return new JSONObject().put("profiles", new org.json.JSONArray()); }
+                @Override public int apply(org.json.JSONArray changes) {
+                    for (int i = 0; i < changes.length(); i++) applied.add(changes.optJSONObject(i).optString("op"));
+                    return changes.length();
+                }
+            })) {
+            assertTrue(shareWithCode(server, "GET", "/api/sync/state", "", "000000").startsWith("HTTP/1.1 403"));
+            String state = shareWithCode(server, "GET", "/api/sync/state", "", "123456");
+            assertTrue(state.startsWith("HTTP/1.1 200"));
+            assertTrue(state.endsWith("{\"profiles\":[]}"));
+            assertTrue(shareWithCode(server, "POST", "/api/sync/ops",
+                    "{\"ops\":[{\"op\":\"addVideo\"},{\"op\":\"removeVideo\"}]}", "123456").startsWith("HTTP/1.1 200"));
+            assertEquals(java.util.Arrays.asList("addVideo", "removeVideo"), applied);
+            StringBuilder tooMany = new StringBuilder("{\"ops\":[");
+            for (int i = 0; i < 101; i++) tooMany.append(i == 0 ? "" : ",").append("{}");
+            assertTrue(shareWithCode(server, "POST", "/api/sync/ops", tooMany.append("]}").toString(), "123456")
+                    .startsWith("HTTP/1.1 400"));
+        }
+    }
     @Test public void tenWrongCodesLockCodeChecksForAMinute() throws Exception {
         try (PhoneVideoServer server = shareServer(new ArrayList<>()).pairing(() -> "123456")) {
             for (int i = 0; i < 10; i++)

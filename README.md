@@ -71,6 +71,14 @@ povolená videa a přehrávání, bez TV. Videa se přidávají z aplikace YouTu
 **Sdílet → Bezpečné video → profil**. Ve stejné nabídce je i položka *Poslat do televize…*.
 Správce na tabletu ukáže návod a tlačítko *Otevřít YouTube*.
 
+### Společné profily s TV
+
+Tablet nebo telefon lze propojit s TV (Správce → **Propojit s TV**, nebo QR kódem z TV). TV je
+domácí centrála: zařízení si pamatuje své změny (nové profily, přidaná a odebraná videa,
+kanály, kategorie), doma je pošle do TV (`POST /api/sync/ops`) a převezme stav TV
+(`GET /api/sync/state`). Slaďuje se při otevření aplikace, každou minutu a krátce po každé změně.
+Mimo domov zařízení funguje se svou kopií. Rozkoukaná videa a PIN zůstávají pro každé zařízení zvlášť.
+
 ## Sdílení videí z telefonu (bez API klíče)
 
 V aplikaci YouTube na telefonu: **Sdílet → Bezpečné video → profil**. Video se přes domácí

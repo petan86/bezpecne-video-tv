@@ -1,0 +1,152 @@
+package cz.petr.bezpecnevideo;
+
+import android.content.SharedPreferences;
+
+import org.json.JSONArray;
+import org.junit.Test;
+
+import java.lang.reflect.Proxy;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+import static org.junit.Assert.*;
+
+/** TV is the hub; a tablet queues its changes, sends them, then takes the TV's state. */
+public class HouseholdSyncTest {
+    private static SharedPreferences memoryPrefs() {
+        Map<String, Object> values = new HashMap<>();
+        Map<String, Object> pending = new HashMap<>();
+        SharedPreferences.Editor editor = (SharedPreferences.Editor) Proxy.newProxyInstance(
+                HouseholdSyncTest.class.getClassLoader(), new Class[]{SharedPreferences.Editor.class}, (proxy, method, args) -> {
+                    switch (method.getName()) {
+                        case "putString": case "putLong": case "putStringSet": case "putBoolean": case "putInt":
+                            pending.put((String) args[0], args[1]); return proxy;
+                        case "remove": pending.put((String) args[0], null); return proxy;
+                        case "apply": case "commit":
+                            for (Map.Entry<String, Object> entry : pending.entrySet()) {
+                                if (entry.getValue() == null) values.remove(entry.getKey()); else values.put(entry.getKey(), entry.getValue());
+                            }
+                            pending.clear();
+                            return "commit".equals(method.getName()) ? Boolean.TRUE : null;
+                        default: throw new UnsupportedOperationException(method.getName());
+                    }
+                });
+        return (SharedPreferences) Proxy.newProxyInstance(HouseholdSyncTest.class.getClassLoader(),
+                new Class[]{SharedPreferences.class}, (proxy, method, args) -> {
+                    switch (method.getName()) {
+                        case "getString": case "getStringSet": case "getLong": case "getBoolean": case "getInt":
+                            return values.containsKey(args[0]) ? values.get(args[0]) : args[1];
+                        case "contains": return values.containsKey(args[0]);
+                        case "edit": return editor;
+                        default: throw new UnsupportedOperationException(method.getName());
+                    }
+                });
+    }
+
+    /** What LibrarySync does over the network, without the network. */
+    private static void sync(VideoStore tablet, VideoStore tv) throws Exception {
+        JSONArray ops = tablet.pendingOps();
+        for (int i = 0; i < ops.length(); i++) tv.apply(ops.getJSONObject(i));
+        tablet.dropOps(ops.length());
+        tablet.importLibrary(tv.exportLibrary());
+    }
+
+    private static boolean has(VideoStore store, String profile, String videoId) {
+        for (VideoStore.Video video : store.videos(profile)) if (video.id.equals(videoId)) return true;
+        return false;
+    }
+
+    private static String profileId(VideoStore store, String name) {
+        for (VideoStore.Profile profile : store.profiles()) if (profile.name.equals(name)) return profile.id;
+        return null;
+    }
+
+    @Test public void firstPairingMergesTheTabletIntoTheTv() throws Exception {
+        VideoStore tv = new VideoStore(memoryPrefs()), tablet = new VideoStore(memoryPrefs());
+        tv.addVideo("matysek", "2DGmX8F3cPo", "Na TV");
+        String anicka = tablet.addProfile("Anička", "🦄");
+        tablet.addVideo(anicka, "16LuvR2CARA", "Z tabletu");
+        assertEquals("before pairing nothing is queued", 0, tablet.pendingOps().length());
+
+        tablet.startSync("http://192.168.68.108:32796", "759993");
+        sync(tablet, tv);
+
+        assertEquals(anicka, profileId(tv, "Anička"));
+        assertTrue(has(tv, anicka, "16LuvR2CARA"));
+        assertTrue("the tablet keeps its profile and gets the TV's videos", has(tablet, anicka, "16LuvR2CARA"));
+        assertTrue(has(tablet, "matysek", "2DGmX8F3cPo"));
+        assertEquals(0, tablet.pendingOps().length());
+        assertEquals("the TV never queues its own changes", 0, tv.pendingOps().length());
+    }
+
+    @Test public void changesTravelBothWaysIncludingRemovals() throws Exception {
+        VideoStore tv = new VideoStore(memoryPrefs()), tablet = new VideoStore(memoryPrefs());
+        tablet.startSync("http://tv:32796", "759993");
+        sync(tablet, tv);
+
+        tv.addVideo("filipek", "2DGmX8F3cPo", "Z TV");
+        sync(tablet, tv);
+        assertTrue(has(tablet, "filipek", "2DGmX8F3cPo"));
+
+        // Away from home: the tablet removes one video and adds another while the TV adds its own.
+        tablet.removeVideo("filipek", "2DGmX8F3cPo");
+        tablet.addVideo("filipek", "16LuvR2CARA", "V autě");
+        tv.addVideo("hudba", "aaaaaaaaaaa", "Písnička");
+        assertEquals(2, tablet.pendingOps().length());
+        sync(tablet, tv);
+
+        assertFalse(has(tv, "filipek", "2DGmX8F3cPo"));
+        assertTrue(has(tv, "filipek", "16LuvR2CARA"));
+        assertTrue(has(tablet, "hudba", "aaaaaaaaaaa"));
+        assertFalse(has(tablet, "filipek", "2DGmX8F3cPo"));
+    }
+
+    @Test public void profileDeletedOnTheTvDisappearsFromTheTablet() throws Exception {
+        VideoStore tv = new VideoStore(memoryPrefs()), tablet = new VideoStore(memoryPrefs());
+        tablet.startSync("http://tv:32796", "759993");
+        String anicka = tablet.addProfile("Anička", "🦄");
+        tablet.addCategory(anicka, "Pohádky");
+        sync(tablet, tv);
+        assertEquals(1, tv.categories(anicka).size());
+
+        tv.removeProfile(anicka);
+        sync(tablet, tv);
+        assertNull(tablet.profile(anicka));
+        assertTrue(tablet.videos(anicka).isEmpty());
+    }
+
+    @Test public void changeMadeWhileSyncingIsNotLost() throws Exception {
+        VideoStore tv = new VideoStore(memoryPrefs()), tablet = new VideoStore(memoryPrefs());
+        tablet.startSync("http://tv:32796", "759993");
+        sync(tablet, tv);
+        // The TV's state arrives before this change was sent: it must stay visible and queued.
+        tablet.addVideo("matysek", "16LuvR2CARA", "Právě přidané");
+        tablet.importLibrary(tv.exportLibrary());
+        assertTrue(has(tablet, "matysek", "16LuvR2CARA"));
+        assertEquals(1, tablet.pendingOps().length());
+        sync(tablet, tv);
+        assertTrue(has(tv, "matysek", "16LuvR2CARA"));
+    }
+
+    @Test public void builtInChannelRemovalAndCategoriesAreShared() throws Exception {
+        VideoStore tv = new VideoStore(memoryPrefs()), tablet = new VideoStore(memoryPrefs());
+        tablet.startSync("http://tv:32796", "759993");
+        tablet.removeBuiltIn("matysek", "UCAugiH1MZcHcsbnWv31JrOg");
+        tablet.addVideo("matysek", "16LuvR2CARA", "Video");
+        String category = tablet.addCategory("matysek", "Lego");
+        tablet.moveVideo("matysek", "16LuvR2CARA", category);
+        sync(tablet, tv);
+        assertTrue(tv.isBuiltInRemoved("matysek", "UCAugiH1MZcHcsbnWv31JrOg"));
+        List<VideoStore.Video> videos = tv.videos("matysek");
+        assertEquals(category, videos.get(0).categoryId);
+    }
+
+    @Test public void invalidChangesFromTheNetworkAreIgnored() throws Exception {
+        VideoStore tv = new VideoStore(memoryPrefs());
+        assertFalse(tv.apply(new org.json.JSONObject().put("op", "addVideo").put("profile", "matysek").put("id", "<script>")));
+        assertFalse(tv.apply(new org.json.JSONObject().put("op", "addProfile").put("id", "../hack").put("name", "X")));
+        assertFalse(tv.apply(new org.json.JSONObject().put("op", "dropEverything")));
+        assertTrue(tv.videos("matysek").isEmpty());
+    }
+}

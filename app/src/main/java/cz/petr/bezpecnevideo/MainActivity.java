@@ -101,7 +101,7 @@ public final class MainActivity extends Activity {
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         television = LanService.isTelevision(this);
-        store = new VideoStore(this);
+        store = VideoStore.get(this);
         history = new WatchHistory(this);
         root = new FrameLayout(this);
         setContentView(root);
@@ -117,6 +117,8 @@ public final class MainActivity extends Activity {
             } else if (onProfilePicker) showProfilePicker();
         });
         LanService.start(this);
+        LanService.setLibraryListener(this::refreshAfterSync);
+        LibrarySync.setListener(this::refreshAfterSync);
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -708,7 +710,17 @@ public final class MainActivity extends Activity {
                 + (playbackSession == null ? 0 : playbackSession.start) + "," + playbackGeneration + ");", null);
     }
 
+    /** Tablet or phone paired with the TV: sync when opened and every minute while on screen. */
+    private final Runnable syncTick = new Runnable() {
+        @Override public void run() {
+            if (isFinishing() || television || !LibrarySync.paired(MainActivity.this)) return;
+            LibrarySync.request(MainActivity.this);
+            playbackHandler.postDelayed(this, 60_000);
+        }
+    };
+
     @Override protected void onPause() {
+        playbackHandler.removeCallbacks(syncTick);
         playbackHandler.removeCallbacks(progressPoll);
         if (upNextCountdown != null) playbackHandler.removeCallbacks(upNextCountdown);
         if (webView == retainedPlayer) captureProgress(true);
@@ -720,6 +732,8 @@ public final class MainActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         if (webView != null) webView.onResume();
+        playbackHandler.removeCallbacks(syncTick);
+        playbackHandler.post(syncTick);
         // Tablet/phone: coming back from the YouTube app after sharing, show the newly added video.
         if (!television && store != null && activeProfile != null && currentGallery != null
                 && root.getChildAt(0) == currentGallery) showLibrary();
@@ -733,6 +747,9 @@ public final class MainActivity extends Activity {
 
     @Override protected void onDestroy() {
         LanService.setProfileListener(null);
+        LanService.setLibraryListener(null);
+        LibrarySync.setListener(null);
+        playbackHandler.removeCallbacks(syncTick);
         playbackHandler.removeCallbacks(progressPoll);
         channelExecutor.shutdownNow();
         cancelUpNext();
@@ -777,6 +794,7 @@ public final class MainActivity extends Activity {
         pinSize.setMargins(0, dp(14), 0, 0);
         content.addView(pin, pinSize);
         if (television) addPairing(content);
+        else addHouseholdSync(content);
         PhoneVideoServer server = LanService.server();
         String pc = server != null && server.isOpen() ? "   •   Správa obsahu z PC: " + server.origin() + "/" : "";
         TextView info = text("Verze " + installedVersion() + pc, 14, Color.GRAY);
@@ -785,6 +803,112 @@ public final class MainActivity extends Activity {
         content.addView(info, wide());
         render(scroll(content));
         add.requestFocus();
+    }
+
+    /** Tablet or phone: pairing with the TV that shares its profiles and videos with this device. */
+    private void addHouseholdSync(LinearLayout content) {
+        boolean paired = LibrarySync.paired(this);
+        Button link = button(paired ? "📺  Propojeno s TV" : "📺  Propojit s TV", NAVY);
+        link.setOnClickListener(v -> { if (LibrarySync.paired(this)) householdOptions(); else findTvForSync(); });
+        LinearLayout.LayoutParams linkSize = new LinearLayout.LayoutParams(dp(300), dp(52));
+        linkSize.gravity = Gravity.CENTER_HORIZONTAL;
+        linkSize.setMargins(0, dp(10), 0, 0);
+        content.addView(link, linkSize);
+        String status;
+        if (!paired) status = "Propojený tablet a TV mají společné profily a videa.";
+        else switch (LibrarySync.state()) {
+            case CODE_REJECTED: status = "TV nepřijala kód. Propoj znovu s novým kódem z TV."; break;
+            case TV_UNREACHABLE: status = "TV teď není dostupná. Sladí se, až budeš doma na Wi-Fi."; break;
+            default:
+                long last = store.lastSync();
+                status = last == 0 ? "Slaďuji s TV…" : "Sladěno s TV v " + new java.text.SimpleDateFormat("H:mm",
+                        java.util.Locale.ROOT).format(new java.util.Date(last));
+        }
+        TextView note = text(status, 14, Color.GRAY);
+        note.setGravity(Gravity.CENTER);
+        content.addView(note, wide());
+    }
+
+    private void householdOptions() {
+        new AlertDialog.Builder(this).setTitle("Propojení s TV")
+                .setItems(new String[]{"Sladit teď", "Propojit znovu (nový kód nebo jiná TV)", "Zrušit propojení"}, (dialog, which) -> {
+                    if (which == 0) { LibrarySync.request(this); Toast.makeText(this, "Slaďuji s TV…", Toast.LENGTH_SHORT).show(); }
+                    else if (which == 1) findTvForSync();
+                    else new AlertDialog.Builder(this).setTitle("Zrušit propojení s TV?")
+                            .setMessage("Profily a videa zůstanou v tomto zařízení, jen se přestanou slaďovat s TV.")
+                            .setPositiveButton("Zrušit propojení", (d, w) -> { LibrarySync.unpair(this); showParentArea(); })
+                            .setNegativeButton("Ponechat", null).show();
+                }).setNegativeButton("Zavřít", null).show();
+    }
+
+    private void findTvForSync() {
+        Toast.makeText(this, "Hledám TV v domácí síti…", Toast.LENGTH_SHORT).show();
+        new cz.petr.bezpecnevideo.share.TvFinder(this).find(found -> {
+            if (isFinishing()) return;
+            if (found.isEmpty()) { askTvAddress(); return; }
+            if (found.size() == 1) { askSyncCode(found.get(0).origin, found.get(0).name); return; }
+            String[] names = new String[found.size()];
+            for (int i = 0; i < names.length; i++) names[i] = found.get(i).name;
+            new AlertDialog.Builder(this).setTitle("Se kterou TV propojit?")
+                    .setItems(names, (dialog, which) -> askSyncCode(found.get(which).origin, found.get(which).name))
+                    .setNegativeButton("Zrušit", null).show();
+        });
+    }
+
+    private void askTvAddress() {
+        EditText address = input("Adresa TV, např. 192.168.1.20:32796");
+        new AlertDialog.Builder(this).setTitle("TV jsem nenašel")
+                .setMessage("Zkontroluj, že je tablet na stejné Wi-Fi jako TV a že Bezpečné video na TV běží. "
+                        + "Adresu najdeš na TV ve Správci dole.")
+                .setView(address)
+                .setPositiveButton("Pokračovat", (dialog, which) -> {
+                    String origin = cz.petr.bezpecnevideo.share.Tv.normaliseAddress(address.getText().toString());
+                    if (origin == null) Toast.makeText(this, "Adresa není platná.", Toast.LENGTH_LONG).show();
+                    else askSyncCode(origin, "TV");
+                })
+                .setNegativeButton("Zrušit", null).show();
+    }
+
+    private void askSyncCode(String origin, String name) {
+        EditText code = input("Kód z TV (Správce, dole)");
+        code.setInputType(InputType.TYPE_CLASS_NUMBER);
+        new AlertDialog.Builder(this).setTitle("Propojit s „" + name + "“")
+                .setMessage("Zadej kód z TV: Správce, dole „Kód pro telefon a PC“.")
+                .setView(code)
+                .setPositiveButton("Propojit", (dialog, which) -> {
+                    String typed = code.getText().toString().replace(" ", "");
+                    channelExecutor.execute(() -> {
+                        String message;
+                        boolean ok = false;
+                        try {
+                            ok = LibrarySync.test(origin, typed);
+                            message = ok ? "✓ Propojeno s TV. Profily a videa se teď slaďují." : "Kód nesouhlasí. Zkus to znovu.";
+                        } catch (Exception error) {
+                            message = "TV neodpovídá. Je zapnutá a na stejné Wi-Fi?";
+                        }
+                        boolean paired = ok;
+                        String shown = message;
+                        runOnUiThread(() -> {
+                            if (isFinishing()) return;
+                            if (paired) LibrarySync.pair(this, origin, typed);
+                            Toast.makeText(this, shown, Toast.LENGTH_LONG).show();
+                            if (!onProfilePicker && activeProfile == null) showParentArea();
+                        });
+                    });
+                })
+                .setNegativeButton("Zrušit", null).show();
+    }
+
+    /** After the TV's state arrived (or a paired device changed the TV): show the current profiles and videos. */
+    private void refreshAfterSync() {
+        if (store == null || isFinishing()) return;
+        if (activeProfile != null && store.profile(activeProfile) == null) {
+            if (webView != null) closePlayer();
+            showProfilePicker();
+            return;
+        }
+        if (onProfilePicker) showProfilePicker();
+        else if (activeProfile != null && currentGallery != null && root.getChildAt(0) == currentGallery) showLibrary();
     }
 
     /** Tablet or phone: videos are added from the YouTube app on this device. */

@@ -16,7 +16,7 @@ import java.util.Queue;
 import java.util.function.Consumer;
 
 /** Finds TVs that announce "_bezpecnevideo._tcp" in the home network (a few seconds, then reports). */
-final class TvFinder {
+public final class TvFinder {
     private static final String TYPE = "_bezpecnevideo._tcp";
     private static final long SEARCH_MS = 3500;
 
@@ -29,9 +29,9 @@ final class TvFinder {
     private NsdManager.DiscoveryListener listener;
     private WifiManager.MulticastLock lock;
 
-    TvFinder(Context context) { this.context = context.getApplicationContext(); }
+    public TvFinder(Context context) { this.context = context.getApplicationContext(); }
 
-    void find(Consumer<List<Tv>> done) {
+    public void find(Consumer<List<Tv>> done) {
         nsd = (NsdManager) context.getSystemService(Context.NSD_SERVICE);
         WifiManager wifi = (WifiManager) context.getSystemService(Context.WIFI_SERVICE);
         if (wifi != null) {

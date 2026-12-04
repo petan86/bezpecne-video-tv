@@ -16,7 +16,7 @@ public final class LocalLibrary {
 
     public static List<Profile> profiles(Context context) {
         List<Profile> result = new ArrayList<>();
-        for (VideoStore.Profile profile : new VideoStore(context).profiles())
+        for (VideoStore.Profile profile : VideoStore.get(context).profiles())
             result.add(new Profile(profile.id, profile.emoji + "   " + profile.name));
         return result;
     }
@@ -31,7 +31,7 @@ public final class LocalLibrary {
      * Call from a background thread. Returns the message to show; throws with a Czech message.
      */
     public static String add(Context context, String link, String profileId) throws Exception {
-        VideoStore store = new VideoStore(context);
+        VideoStore store = VideoStore.get(context);
         VideoStore.Profile profile = store.profile(profileId);
         if (profile == null) throw new Exception("Profil už neexistuje.");
         String videoId = VideoStore.extractVideoId(link);

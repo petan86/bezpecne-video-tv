@@ -76,6 +76,7 @@ public final class SetupActivity extends Activity {
         }
         getSharedPreferences(ShareActivity.PREFS, MODE_PRIVATE).edit().putString("manual", origin).apply();
         ShareActivity.saveCode(this, origin, pairing);
+        cz.petr.bezpecnevideo.LibrarySync.pair(this, origin, pairing); // shared profiles and videos with the TV
         address.setText(origin.replace("http://", ""));
         code.setText(pairing);
         saveAddress(); // checks the TV right away and lists its profiles

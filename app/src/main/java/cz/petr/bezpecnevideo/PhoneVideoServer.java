@@ -36,6 +36,13 @@ final class PhoneVideoServer implements AutoCloseable {
         /** Deletes a profile the parent created on the TV; the original profiles cannot be deleted. */
         default boolean removeProfile(String profile) { return false; }
     }
+    /** Household sync with tablets and phones paired with this TV. */
+    interface Sync {
+        JSONObject state() throws Exception;
+        /** Applies changes made on another device; returns how many were applied. */
+        int apply(JSONArray changes) throws Exception;
+    }
+    private volatile Sync sync;
     /** Resolves a channel link (/channel/UC…, /@handle…) to its id and name. */
     interface ChannelLookup { VideoStore.Channel find(String link) throws Exception; }
     interface ChannelSave { boolean add(String profile, String channelId, String title); }
@@ -110,6 +117,8 @@ final class PhoneVideoServer implements AutoCloseable {
         pairingCode = code; return this;
     }
 
+    PhoneVideoServer sync(Sync value) { sync = value; return this; }
+
     PhoneVideoServer sharePage(String html, String script) {
         shareHtml = html; shareScript = script; return this;
     }
@@ -170,6 +179,7 @@ final class PhoneVideoServer implements AutoCloseable {
                 if (!isOpen()) { respond(client, 410, "application/json", error("Přístup skončil. Otevřete nový QR kód na TV.")); return; }
                 if (!host.equals(request.headers.get("host"))) { respond(client, 403, "text/plain", "Forbidden"); return; }
                 if (request.path.startsWith("/api/share/")) { handleShare(client, request); return; }
+                if (request.path.startsWith("/api/sync/")) { handleSync(client, request); return; }
                 if ("GET".equals(request.method) && "/".equals(request.path)) {
                     respond(client, 200, "text/html", html); return;
                 }
@@ -382,6 +392,34 @@ final class PhoneVideoServer implements AutoCloseable {
         respond(client, 400, "text/plain", "Tohle není odkaz na YouTube video ani kanál.");
     }
 
+    /** Tablets and phones paired with the TV: GET the shared library, POST their queued changes. */
+    private void handleSync(Socket client, Request request) throws Exception {
+        Sync current = sync;
+        if (current == null) { respond(client, 404, "application/json", error("Sladění není dostupné.")); return; }
+        if (pairingCode != null) {
+            CodeCheck check = checkCode(request.headers.get("x-bezpecne-video"));
+            if (check == CodeCheck.LOCKED) { respond(client, 429, "application/json", error("Příliš mnoho chybných pokusů.")); return; }
+            if (check == CodeCheck.WRONG) { respond(client, 403, "application/json", error("Kód z TV nesouhlasí.")); return; }
+        } else if (!"1".equals(request.headers.get("x-bezpecne-video"))) {
+            respond(client, 403, "application/json", error("Chybí hlavička X-Bezpecne-Video.")); return;
+        }
+        if ("GET".equals(request.method) && "/api/sync/state".equals(request.path)) {
+            respond(client, 200, "application/json", current.state().toString()); return;
+        }
+        if ("POST".equals(request.method) && "/api/sync/ops".equals(request.path)) {
+            if (!"application/json".equals(request.headers.getOrDefault("content-type", "").split(";", 2)[0].trim())) {
+                respond(client, 415, "application/json", error("Pošlete JSON.")); return;
+            }
+            JSONArray changes = new JSONObject(request.body).optJSONArray("ops");
+            if (changes == null || changes.length() > 100) { respond(client, 400, "application/json", error("Neplatné změny.")); return; }
+            int applied;
+            synchronized (lifecycle) { applied = current.apply(changes); }
+            respond(client, 200, "application/json", new JSONObject().put("ok", true).put("applied", applied).toString());
+            return;
+        }
+        respond(client, 404, "application/json", error("Neznámá akce."));
+    }
+
     /** Accepts a profile id, its name ("Matýsek"), or name with emoji ("🦊 Matýsek"), ignoring case. */
     static String matchProfile(JSONArray profiles, String value) throws Exception {
         String wanted = value == null ? "" : value.trim();
@@ -458,7 +496,7 @@ final class PhoneVideoServer implements AutoCloseable {
             int length;
             try { length = Integer.parseInt(request.headers.getOrDefault("content-length", "0")); }
             catch (NumberFormatException invalid) { throw new IOException("Length"); }
-            if (length < 0 || length > 8192) throw new IOException("Size");
+            if (length < 0 || length > 65536) throw new IOException("Size");
             byte[] bytes = new byte[length];
             for (int offset = 0; offset < length;) {
                 if (System.nanoTime() > deadline) throw new IOException("Timeout");

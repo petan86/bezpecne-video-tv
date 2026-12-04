@@ -1,13 +1,13 @@
 package cz.petr.bezpecnevideo.share;
 
 /** One TV running Bezpečné video, reachable at {@code origin} (http://ip:port). */
-final class Tv {
-    final String name, origin;
+public final class Tv {
+    public final String name, origin;
 
-    Tv(String name, String origin) { this.name = name; this.origin = origin; }
+    public Tv(String name, String origin) { this.name = name; this.origin = origin; }
 
     /** Accepts "192.168.1.20:32795", "http://192.168.1.20:32795/" or just an IP (stable port). */
-    static String normaliseAddress(String typed) {
+    public static String normaliseAddress(String typed) {
         String value = typed == null ? "" : typed.trim();
         if (value.isEmpty()) return null;
         if (!value.startsWith("http://") && !value.startsWith("https://")) value = "http://" + value;

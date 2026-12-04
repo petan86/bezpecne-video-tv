@@ -37,6 +37,10 @@ public final class LanService extends Service {
     private static final long NETWORK_CHECK_MS = 60_000, RETRY_MS = 5_000;
     private static volatile PhoneVideoServer server;
     private static volatile ProfileListener profileListener;
+    /** Told on the main thread when a paired tablet or phone changed the shared library. */
+    private static volatile Runnable libraryListener;
+
+    static void setLibraryListener(Runnable listener) { libraryListener = listener; }
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
@@ -69,7 +73,7 @@ public final class LanService extends Service {
 
     @Override public void onCreate() {
         super.onCreate();
-        store = new VideoStore(this);
+        store = VideoStore.get(this);
         history = new WatchHistory(this);
     }
 
@@ -145,7 +149,25 @@ public final class LanService extends Service {
                 .channels(link -> ChannelIdentity.resolve(link, OfficialYouTube.api(store.apiKey())),
                         (profile, id, title) -> store.addChannel(profile, id, title))
                 .profiles(store::validProfile)
-                .sharePage(readAsset("share.html"), readAsset("share.js"));
+                .sharePage(readAsset("share.html"), readAsset("share.js"))
+                .sync(new PhoneVideoServer.Sync() {
+                    @Override public JSONObject state() { return store.exportLibrary(); }
+                    @Override public int apply(JSONArray changes) {
+                        int applied = 0;
+                        for (int i = 0; i < changes.length(); i++) {
+                            JSONObject change = changes.optJSONObject(i);
+                            if (change == null || !store.apply(change)) continue;
+                            applied++;
+                            if ("removeProfile".equals(change.optString("op"))) {
+                                String removed = change.optString("id");
+                                history.clear(removed);
+                                main.post(() -> { ProfileListener listener = profileListener; if (listener != null) listener.profileRemoved(removed); });
+                            }
+                        }
+                        if (applied > 0) main.post(() -> { Runnable listener = libraryListener; if (listener != null) listener.run(); });
+                        return applied;
+                    }
+                });
     }
 
     private boolean builtIn(String profile, String channelId) {
