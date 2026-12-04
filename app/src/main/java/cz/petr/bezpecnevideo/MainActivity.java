@@ -92,23 +92,12 @@ public final class MainActivity extends Activity {
     private WebChromeClient.CustomViewCallback customViewCallback;
     private boolean adminSearch;
     private long searchGeneration;
-    private PhoneVideoServer phoneServer;
-    private boolean phoneStopped;
-    private android.net.nsd.NsdManager nsdManager;
-    private android.net.nsd.NsdManager.RegistrationListener nsdRegistration;
-    private final Runnable startLan = new Runnable() {
-        @Override public void run() {
-            if (isDestroyed()) return;
-            try { ensurePhoneServer(); }
-            catch (Exception error) { playbackHandler.postDelayed(this, 5000); }
-        }
-    };
     private boolean onProfilePicker;
     private final AppUpdater updater = new AppUpdater(this);
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
-        if (!isTelevision()) {
+        if (!LanService.isTelevision(this)) {
             // The same APK on a phone is the sharing companion, not the children's app.
             startActivity(new android.content.Intent(this, cz.petr.bezpecnevideo.share.SetupActivity.class));
             finish();
@@ -120,13 +109,16 @@ public final class MainActivity extends Activity {
         setContentView(root);
         warmUpYouTube();
         showProfilePicker();
-        playbackHandler.post(startLan);
-    }
-
-    private boolean isTelevision() {
-        android.app.UiModeManager mode = (android.app.UiModeManager) getSystemService(UI_MODE_SERVICE);
-        return (mode != null && mode.getCurrentModeType() == android.content.res.Configuration.UI_MODE_TYPE_TELEVISION)
-                || getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_LEANBACK);
+        // The home-network server (PC page, phone sharing) runs in a foreground service, so Google TV
+        // does not freeze it while another app is on screen.
+        LanService.setProfileListener(profile -> {
+            if (profile.equals(activeProfile)) {
+                // The deleted profile is open on the TV: leave it for the profile tiles.
+                if (webView != null) closePlayer();
+                showProfilePicker();
+            } else if (onProfilePicker) showProfilePicker();
+        });
+        LanService.start(this);
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -739,7 +731,7 @@ public final class MainActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
-        stopPhoneSession();
+        LanService.setProfileListener(null);
         playbackHandler.removeCallbacks(progressPoll);
         channelExecutor.shutdownNow();
         cancelUpNext();
@@ -793,7 +785,8 @@ public final class MainActivity extends Activity {
                 .setMessage("Telefony, zkratky v iPhonu a prohlížeče s dosavadním kódem přestanou fungovat, dokud nezadáte nový kód.")
                 .setPositiveButton("Nový kód", (dialog, which) -> {
                     store.newPairingCode();
-                    if (phoneServer != null) phoneServer.rotateToken();
+                    PhoneVideoServer running = LanService.server();
+                    if (running != null) running.rotateToken();
                     showParentArea();
                 }).setNegativeButton("Zrušit", null).show());
         pairing.addView(codeText, new LinearLayout.LayoutParams(-2, -2));
@@ -802,7 +795,7 @@ public final class MainActivity extends Activity {
         pairing.addView(newCode, newCodeSize);
         content.addView(space(10));
         content.addView(pairing, wide());
-        PhoneVideoServer server = phoneServer;
+        PhoneVideoServer server = LanService.server();
         String pc = server != null && server.isOpen() ? "   •   Správa obsahu z PC: " + server.origin() + "/" : "";
         TextView info = text("Verze " + installedVersion() + pc, 14, Color.GRAY);
         info.setGravity(Gravity.CENTER);
@@ -890,66 +883,8 @@ public final class MainActivity extends Activity {
         catch (Exception ignored) { return "?"; }
     }
 
-    private String readAsset(String name) throws java.io.IOException {
-        try (BufferedReader reader = new BufferedReader(new InputStreamReader(getAssets().open(name), "UTF-8"))) {
-            StringBuilder value = new StringBuilder(); String line;
-            while ((line = reader.readLine()) != null) value.append(line).append('\n');
-            return value.toString();
-        }
-    }
-
-    private synchronized PhoneVideoServer ensurePhoneServer() throws java.io.IOException {
-        if (phoneStopped) throw new java.io.IOException("Activity stopped");
-        java.net.InetAddress address = PhonePairing.address(this);
-        if (address == null) throw new java.io.IOException("LAN unavailable");
-        if (phoneServer != null && phoneServer.isOpen()) return phoneServer;
-        phoneServer = new PhoneVideoServer(address, readAsset("phone.html"), readAsset("phone.js"),
-                YouTubePreview::lookup, (profile, id, title) -> {
-                    return store.addVideo(profile, id, title);
-                },
-                new PhoneVideoServer.Administration() {
-                    @Override public JSONObject list() { return remoteParentList(); }
-                    @Override public boolean remove(String profile, String type, String id) {
-                        if ("video".equals(type)) store.removeVideo(profile, id);
-                        else {
-                            if (builtIn(profile, id)) store.removeBuiltIn(profile, id);
-                            store.removeChannel(profile, id);
-                        }
-                        return true;
-                    }
-                    @Override public String createCategory(String profile, String title) {
-                        return store.addCategory(profile, title);
-                    }
-                    @Override public boolean moveVideo(String profile, String videoId, String categoryId) {
-                        return store.moveVideo(profile, videoId, categoryId);
-                    }
-                    @Override public boolean removeCategory(String profile, String categoryId) {
-                        return store.removeCategory(profile, categoryId);
-                    }
-                    @Override public boolean removeProfile(String profile) {
-                        if (!store.removeProfile(profile)) return false;
-                        history.clear(profile);
-                        runOnUiThread(() -> {
-                            if (profile.equals(activeProfile)) {
-                                // The deleted profile is open on the TV: leave it for the profile tiles.
-                                if (webView != null) closePlayer();
-                                showProfilePicker();
-                            } else if (onProfilePicker) showProfilePicker();
-                        });
-                        return true;
-                    }
-                }, -1, BuildConfig.LAN_PORT, false)
-                .pairing(store::pairingCode)
-                .channels(link -> ChannelIdentity.resolve(link, OfficialYouTube.api(store.apiKey())), (profile, id, title) -> {
-                    return store.addChannel(profile, id, title);
-                })
-                .profiles(store::validProfile);
-        advertiseOnNetwork(phoneServer);
-        return phoneServer;
-    }
-
     /** Channels allowed directly in code (not removable from the parent page). Keep in sync with showLibrary(). */
-    private static String[][] builtInChannels(String profile) {
+    static String[][] builtInChannels(String profile) {
         if (VideoStore.MATYSEK.equals(profile)) return new String[][]{
                 {SLIVKI_CHANNEL, "Toto je Slivki"},
                 {CRUNCHLABS_CHANNEL, "CrunchLabs – český dabing"},
@@ -958,72 +893,6 @@ public final class MainActivity extends Activity {
                 {PAW_PATROL_CZECH_CHANNEL, "Tlapková patrola – česky"},
                 {KIDIBLI_CHANNEL, "Kidibli"}};
         return new String[0][];
-    }
-
-    private JSONObject remoteParentList() {
-        JSONObject result = new JSONObject();
-        try {
-            JSONArray profiles = new JSONArray();
-            for (VideoStore.Profile meta : store.profiles())
-                profiles.put(new JSONObject().put("id", meta.id).put("name", meta.name).put("emoji", meta.emoji)
-                        .put("dative", meta.dative()).put("custom", meta.custom));
-            result.put("profiles", profiles);
-            for (VideoStore.Profile meta : store.profiles()) {
-                String profile = meta.id;
-                JSONArray videos = new JSONArray(), channels = new JSONArray();
-                for (VideoStore.Video video : store.videos(profile))
-                    videos.put(new JSONObject().put("id", video.id).put("title", video.title).put("category", video.categoryId));
-                JSONArray categories = new JSONArray();
-                for (VideoStore.Category category : store.categories(profile))
-                    categories.put(new JSONObject().put("id", category.id).put("title", category.title));
-                for (String[] builtIn : builtInChannels(profile))
-                    if (!store.isBuiltInRemoved(profile, builtIn[0])) channels.put(new JSONObject().put("id", builtIn[0]).put("title", builtIn[1]).put("builtin", true));
-                for (VideoStore.Channel channel : store.channels(profile))
-                    channels.put(new JSONObject().put("id", channel.id).put("title", channel.title));
-                result.put(profile, new JSONObject().put("videos", videos).put("channels", channels).put("categories", categories));
-            }
-        } catch (Exception ignored) { }
-        return result;
-    }
-
-    /**
-     * Announces the TV in the home network (DNS-SD "_bezpecnevideo._tcp") so the Android share app
-     * finds it without typing an address. The TXT record carries the IPv4 address the server listens on.
-     */
-    private void advertiseOnNetwork(PhoneVideoServer server) {
-        try {
-            if (nsdManager == null) nsdManager = (android.net.nsd.NsdManager) getSystemService(NSD_SERVICE);
-            if (nsdManager == null) return;
-            if (nsdRegistration != null) {
-                try { nsdManager.unregisterService(nsdRegistration); } catch (Exception ignored) { }
-            }
-            java.net.URI origin = java.net.URI.create(server.origin());
-            android.net.nsd.NsdServiceInfo info = new android.net.nsd.NsdServiceInfo();
-            info.setServiceName(getString(R.string.app_name));
-            info.setServiceType("_bezpecnevideo._tcp");
-            info.setPort(origin.getPort());
-            info.setAttribute("ip", origin.getHost());
-            info.setAttribute("channel", BuildConfig.UPDATE_CHANNEL);
-            nsdRegistration = new android.net.nsd.NsdManager.RegistrationListener() {
-                @Override public void onRegistrationFailed(android.net.nsd.NsdServiceInfo service, int error) { }
-                @Override public void onUnregistrationFailed(android.net.nsd.NsdServiceInfo service, int error) { }
-                @Override public void onServiceRegistered(android.net.nsd.NsdServiceInfo service) { }
-                @Override public void onServiceUnregistered(android.net.nsd.NsdServiceInfo service) { }
-            };
-            nsdManager.registerService(info, android.net.nsd.NsdManager.PROTOCOL_DNS_SD, nsdRegistration);
-        } catch (Exception ignored) {
-            nsdRegistration = null; // sharing still works with the address typed in by hand
-        }
-    }
-
-    private synchronized void stopPhoneSession() {
-        if (nsdManager != null && nsdRegistration != null) {
-            try { nsdManager.unregisterService(nsdRegistration); } catch (Exception ignored) { }
-            nsdRegistration = null;
-        }
-        phoneStopped = true;
-        playbackHandler.removeCallbacks(startLan);
-        if (phoneServer != null) { phoneServer.close(); phoneServer = null; }
     }
 
     private void askSearchText() {
