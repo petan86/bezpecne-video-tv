@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="cs">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Bezpečné video – poslat do TV</title>
+<link rel="icon" href="data:,">
+<style>
+:root{color-scheme:dark;font:18px system-ui,sans-serif;background:#0e1015;color:#fff}
+*{box-sizing:border-box}body{margin:0;padding:20px 16px 40px}main{max-width:520px;margin:auto}
+.brand{color:#ff5959;font-weight:750;letter-spacing:.04em;font-size:14px}
+h1{font-size:24px;margin:10px 0 14px;line-height:1.25}
+img{width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:14px;background:#2a2e38}
+p{color:#b7bbc5;line-height:1.45;margin:8px 0}
+input,button{font:inherit;border-radius:14px;width:100%;min-height:56px}
+input{padding:14px;border:2px solid #454a56;background:#1c1f26;color:#fff;font-size:24px;letter-spacing:.2em;text-align:center}
+button{border:0;color:#fff;background:#e62117;font-weight:700;margin-top:12px;cursor:pointer}
+#profiles button{background:#22293a;border:2px solid #3a4256;font-size:22px;min-height:68px;text-align:left;padding:0 20px}
+#profiles button:active{background:#e62117}
+button:disabled{opacity:.5}
+#status{margin-top:18px;font-size:20px;font-weight:650;white-space:pre-line}
+ol{color:#d6d9e0;line-height:1.5;padding-left:22px}li{margin:8px 0}
+#shortcutUrl{font-size:16px;letter-spacing:0;text-align:left}
+.success{color:#81e4a8}.error{color:#ff9898}[hidden]{display:none!important}
+</style>
+<script src="/share.js" defer></script>
+</head>
+<body><main>
+<div class="brand">▶ BEZPEČNÉ VIDEO</div>
+<form id="pairing" hidden>
+<h1>Spárovat s televizí</h1>
+<p>Zadej kód z TV: <strong>Bezpečné video → Správce</strong>, dole „Kód pro telefon a PC“. Zadává se jen jednou.</p>
+<input id="code" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="123456" required>
+<button type="submit">Spárovat</button>
+</form>
+<section id="android" hidden>
+<h1>✓ Telefon je spárovaný s TV</h1>
+<p>Na Androidu videa posílá aplikace Bezpečné video:</p>
+<ol>
+<li>Nainstaluj ji: <a id="apk" href="https://github.com/petan86/bezpecne-video-tv/releases" target="_blank" rel="noopener noreferrer">stáhnout APK z GitHubu</a> (stejný soubor jako na TV).</li>
+<li>Klepni na tlačítko níže. Aplikace si uloží adresu TV i kód.</li>
+</ol>
+<a id="pairApp" href="#"><button type="button">Spárovat aplikaci</button></a>
+<p>Pak v YouTube: <strong>Sdílet → Bezpečné video</strong>, vybereš profil a video je v TV.</p>
+</section>
+<section id="setup" hidden>
+<h1 id="setupTitle">✓ iPhone je spárovaný s TV</h1>
+<p>Teď si jednou přidej zkratku, ať můžeš videa posílat přímo z YouTube:</p>
+<ol>
+<li>Otevři aplikaci <strong>Zkratky</strong> → <strong>+</strong>, pojmenuj ji <strong>Bezpečné video</strong>.</li>
+<li>Klepni na <strong>ⓘ</strong> a zapni <strong>Zobrazit v nabídce Sdílet</strong>.</li>
+<li>Přidej akci <strong>Otevřít URL</strong>. Do adresy vlož text níže (podrž prst na poli → Vybrat vše → Kopírovat) a hned za něj přidej proměnnou <strong>Vstup zkratky</strong>.</li>
+</ol>
+<input id="shortcutUrl" readonly>
+<p>Pak v YouTube: <strong>Sdílet → Více → Bezpečné video</strong>, klepneš na profil a video je v TV.</p>
+</section>
+<section id="video" hidden>
+<img id="thumbnail" alt="" referrerpolicy="no-referrer">
+<h1 id="title"></h1>
+<p id="note"></p>
+<p><strong>Do jakého profilu?</strong></p>
+<div id="profiles"></div>
+</section>
+<div id="status" role="status" aria-live="polite"></div>
+</main></body></html>

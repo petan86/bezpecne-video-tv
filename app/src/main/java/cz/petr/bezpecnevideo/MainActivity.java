@@ -23,6 +23,7 @@ import android.webkit.WebViewClient;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -795,6 +796,22 @@ public final class MainActivity extends Activity {
         pairing.addView(newCode, newCodeSize);
         content.addView(space(10));
         content.addView(pairing, wide());
+        // QR for the iPhone camera: opens the TV's page, pairs Safari and shows the one-action shortcut.
+        PhoneVideoServer lan = LanService.server();
+        if (lan != null) {
+            try {
+                LinearLayout qrRow = new LinearLayout(this);
+                qrRow.setGravity(Gravity.CENTER);
+                ImageView qr = new ImageView(this);
+                qr.setImageBitmap(PhonePairing.qr(lan.origin() + "/sdilet#kod=" + code));
+                qr.setContentDescription("QR kód pro spárování iPhonu s televizí");
+                qrRow.addView(qr, new LinearLayout.LayoutParams(dp(200), dp(200)));
+                TextView qrHelp = text("Telefon (iPhone i Android): naskenuj QR kód.\nSpáruje se s TV a ukáže,\njak posílat videa ze Sdílet.", 16, Color.LTGRAY);
+                qrHelp.setPadding(dp(24), 0, 0, 0);
+                qrRow.addView(qrHelp, new LinearLayout.LayoutParams(-2, -2));
+                content.addView(qrRow, wide());
+            } catch (Exception ignored) { } // the code above is enough to pair by hand
+        }
         PhoneVideoServer server = LanService.server();
         String pc = server != null && server.isOpen() ? "   •   Správa obsahu z PC: " + server.origin() + "/" : "";
         TextView info = text("Verze " + installedVersion() + pc, 14, Color.GRAY);

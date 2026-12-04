@@ -41,6 +41,8 @@ final class PhoneVideoServer implements AutoCloseable {
     interface ChannelSave { boolean add(String profile, String channelId, String title); }
     private volatile ChannelLookup channelLookup;
     private volatile ChannelSave channelSave;
+    /** Page opened by the iPhone shortcut: /sdilet?url=… with big profile buttons. */
+    private volatile String shareHtml, shareScript;
     private volatile java.util.function.Predicate<String> profileCheck =
             profile -> "matysek".equals(profile) || "filipek".equals(profile) || "hudba".equals(profile);
     private final ServerSocket listener;
@@ -108,6 +110,10 @@ final class PhoneVideoServer implements AutoCloseable {
         pairingCode = code; return this;
     }
 
+    PhoneVideoServer sharePage(String html, String script) {
+        shareHtml = html; shareScript = script; return this;
+    }
+
     /** Invalidates all browser sessions, e.g. after a new pairing code was issued. */
     void rotateToken() {
         byte[] bytes = new byte[24]; new SecureRandom().nextBytes(bytes);
@@ -166,6 +172,13 @@ final class PhoneVideoServer implements AutoCloseable {
                 if (request.path.startsWith("/api/share/")) { handleShare(client, request); return; }
                 if ("GET".equals(request.method) && "/".equals(request.path)) {
                     respond(client, 200, "text/html", html); return;
+                }
+                String page = request.path.split("\\?", 2)[0];
+                if ("GET".equals(request.method) && "/sdilet".equals(page) && shareHtml != null) {
+                    respond(client, 200, "text/html", shareHtml); return;
+                }
+                if ("GET".equals(request.method) && "/share.js".equals(page) && shareScript != null) {
+                    respond(client, 200, "text/javascript", shareScript); return;
                 }
                 if ("GET".equals(request.method) && "/phone.js".equals(request.path)) {
                     respond(client, 200, "text/javascript", script); return;

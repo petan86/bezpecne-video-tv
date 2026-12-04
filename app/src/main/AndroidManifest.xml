@@ -49,8 +49,16 @@
         <!-- Phone: start screen with instructions and the TV address. -->
         <activity
             android:name=".share.SetupActivity"
-            android:exported="false"
-            android:theme="@android:style/Theme.DeviceDefault.Light" />
+            android:exported="true"
+            android:theme="@android:style/Theme.DeviceDefault.Light">
+            <!-- "Spárovat aplikaci" on the page opened from the TV's QR code. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="bezpecnevideo" android:host="pair" />
+            </intent-filter>
+        </activity>
         <!-- Phone: YouTube → Share → Bezpečné video. -->
         <activity
             android:name=".share.ShareActivity"

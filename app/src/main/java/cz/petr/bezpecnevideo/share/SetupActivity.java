@@ -56,6 +56,29 @@ public final class SetupActivity extends Activity {
         ScrollView scroll = new ScrollView(this);
         scroll.addView(content);
         setContentView(scroll);
+        pairFromLink(getIntent());
+    }
+
+    @Override protected void onNewIntent(android.content.Intent intent) {
+        super.onNewIntent(intent);
+        pairFromLink(intent);
+    }
+
+    /** bezpecnevideo://pair?tv=http://192.168.1.20:32796&code=123456 from the page behind the TV's QR code. */
+    private void pairFromLink(android.content.Intent intent) {
+        android.net.Uri data = intent == null ? null : intent.getData();
+        if (data == null || !"bezpecnevideo".equals(data.getScheme())) return;
+        String origin = Tv.normaliseAddress(data.getQueryParameter("tv"));
+        String pairing = data.getQueryParameter("code");
+        if (origin == null || pairing == null || !pairing.matches("[0-9]{6}")) {
+            status.setText("Odkaz pro spárování není platný. Naskenuj QR kód na TV znovu.");
+            return;
+        }
+        getSharedPreferences(ShareActivity.PREFS, MODE_PRIVATE).edit().putString("manual", origin).apply();
+        ShareActivity.saveCode(this, origin, pairing);
+        address.setText(origin.replace("http://", ""));
+        code.setText(pairing);
+        saveAddress(); // checks the TV right away and lists its profiles
     }
 
     private void findTvs() {

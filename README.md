@@ -72,8 +72,11 @@ Wi-Fi hned uloží do TV.
 - **Android telefon:** stejné APK jako na TV. Na telefonu se aplikace spustí v režimu sdílení
   (pozná to podle toho, že zařízení není televize), objeví se v nabídce Sdílet a televizi najde
   sama (DNS-SD `_bezpecnevideo._tcp`), jinak si řekne o adresu. Aktualizuje se stejně jako na TV.
-- **iPhone:** zkratka v aplikaci Zkratky. Postup s doplněnou adresou TV je na stránce
-  správy z PC v sekci *Sdílení z telefonu*.
+- **Spárování QR kódem:** ve Správci na TV je QR kód. Telefon ho naskenuje fotoaparátem a otevře
+  stránku TV `/sdilet`, která si zapamatuje kód. Na Androidu nabídne APK a tlačítko
+  *Spárovat aplikaci* (odkaz `bezpecnevideo://pair`), na iPhonu ukáže zkratku.
+- **iPhone:** zkratka s jedinou akcí *Otevřít URL* `http://<TV>:<port>/sdilet?url=` + *Vstup zkratky*.
+  Sdílet → Bezpečné video otevře stránku s náhledem a tlačítky profilů.
 - Na TV to obsluhují `GET /api/share/profiles` (JSON), `GET /api/share/profiles.txt`
   (jména profilů, jedno na řádek) a `POST /api/share/add` s JSON `{"url": …, "profile": …}`
   a hlavičkou `X-Bezpecne-Video: <kód z TV>`. Odpověď je čitelná věta, například „✓ Přidáno – Matýsek: …“.

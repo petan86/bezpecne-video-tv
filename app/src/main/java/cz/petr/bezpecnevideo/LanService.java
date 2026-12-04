@@ -144,7 +144,8 @@ public final class LanService extends Service {
                 .pairing(store::pairingCode)
                 .channels(link -> ChannelIdentity.resolve(link, OfficialYouTube.api(store.apiKey())),
                         (profile, id, title) -> store.addChannel(profile, id, title))
-                .profiles(store::validProfile);
+                .profiles(store::validProfile)
+                .sharePage(readAsset("share.html"), readAsset("share.js"));
     }
 
     private boolean builtIn(String profile, String channelId) {

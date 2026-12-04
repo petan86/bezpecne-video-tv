@@ -145,6 +145,15 @@ public class PhoneVideoServerTest {
                     request(server, "POST", "/api/list", "{}", "Bearer " + token, server.origin(), host).startsWith("HTTP/1.1 403"));
         }
     }
+    @Test public void servesTheShortcutPageWithTheSharedLinkInTheQuery() throws Exception {
+        try (PhoneVideoServer server = shareServer(new ArrayList<>()).sharePage("<html>share</html>", "// share")) {
+            String host = URI.create(server.origin()).getAuthority();
+            String page = request(server, "GET", "/sdilet?url=https://youtu.be/16LuvR2CARA?si=x", "", "", "", host);
+            assertTrue(page.startsWith("HTTP/1.1 200"));
+            assertTrue(page.endsWith("<html>share</html>"));
+            assertTrue(request(server, "GET", "/share.js", "", "", "", host).endsWith("// share"));
+        }
+    }
     @Test public void tenWrongCodesLockCodeChecksForAMinute() throws Exception {
         try (PhoneVideoServer server = shareServer(new ArrayList<>()).pairing(() -> "123456")) {
             for (int i = 0; i < 10; i++)
