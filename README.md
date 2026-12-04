@@ -64,6 +64,13 @@ knihovně [youtube-official](youtube-official/):
 Některá videa autoři nepovolují přehrávat mimo YouTube; aplikace to oznámí. Bez
 přihlášeného YouTube Premium může přehrávač zobrazovat reklamy.
 
+## Časové limity
+
+Správce → **⏱ Časové limity**: denní limit pro každý profil (bez limitu, 30, 45, 60, 90, 120 min).
+Počítá se jen skutečné přehrávání. V profilu je vidět zbývající čas. Po vypršení se video zastaví
+a ukáže se „Pro dnešek je to všechno“; rodič může s PINem přidat 15, 30 nebo 60 minut jen pro dnešek.
+Limity se slaďují mezi TV a propojeným tabletem, odkoukaný čas se počítá na každém zařízení zvlášť.
+
 ## Tablet a telefon s Androidem
 
 Stejné APK funguje i na tabletu a telefonu jako samostatná dětská aplikace: vlastní profily,

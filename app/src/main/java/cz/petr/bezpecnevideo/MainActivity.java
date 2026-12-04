@@ -61,6 +61,7 @@ public final class MainActivity extends Activity {
     private static final String KIDIBLI_CHANNEL = "UCUmv8pEGQInRObxBiB7ZMsg";
     private VideoStore store;
     private WatchHistory history;
+    private ScreenTime screenTime;
     private VideoGallery currentGallery;
     private final Handler playbackHandler = new Handler(Looper.getMainLooper());
     private PlaybackSession playbackSession;
@@ -103,6 +104,7 @@ public final class MainActivity extends Activity {
         television = LanService.isTelevision(this);
         store = VideoStore.get(this);
         history = new WatchHistory(this);
+        screenTime = new ScreenTime(this);
         root = new FrameLayout(this);
         setContentView(root);
         warmUpYouTube();
@@ -177,7 +179,10 @@ public final class MainActivity extends Activity {
         Button button = button(emoji + "\n" + name, color);
         button.setTextSize(name.length() > 9 ? 24 : 34);
         button.setLineSpacing(dp(6), 1f);
-        button.setOnClickListener(v -> { activeProfile = profile; activeChannelFilter = null; showLibrary(); });
+        button.setOnClickListener(v -> {
+            if (profile != null && remaining(profile) <= 0) { showLimitReached(profile); return; }
+            activeProfile = profile; activeChannelFilter = null; showLibrary();
+        });
         button.setOnLongClickListener(v -> { requestPin(this::showParentArea); return true; });
         button.setContentDescription("Otevřít profil " + name);
         button.setMaxLines(3);
@@ -322,6 +327,12 @@ public final class MainActivity extends Activity {
         row.addView(appName, new LinearLayout.LayoutParams(0, dp(58), 1));
         profile.setMinWidth(dp(150));
         profile.setPadding(dp(18), 0, dp(18), 0);
+        long left = remaining(activeProfile);
+        if (left != Long.MAX_VALUE) {
+            TextView time = text("⏱ zbývá " + Math.max(1, (left + 59) / 60) + " min  ", 17, Color.rgb(252, 163, 17));
+            time.setGravity(Gravity.CENTER_VERTICAL);
+            row.addView(time, new LinearLayout.LayoutParams(-2, dp(48)));
+        }
         row.addView(profile, new LinearLayout.LayoutParams(-2, dp(48)));
         return row;
     }
@@ -485,6 +496,7 @@ public final class MainActivity extends Activity {
             Toast.makeText(this, "Toto video už není povolené.", Toast.LENGTH_SHORT).show();
             return;
         }
+        if (activeProfile != null && remaining(activeProfile) <= 0) { showLimitReached(activeProfile); return; }
         if (fromBeginning && activeProfile != null) history.remove(activeProfile, video.id);
         // The parent's search preview has no profile: nothing is saved to any child's history.
         WatchHistory.Entry saved = activeProfile == null ? null : history.find(activeProfile, video.id);
@@ -675,9 +687,17 @@ public final class MainActivity extends Activity {
                 if (!captured.video.id.equals(snapshot.optString("id"))
                         || snapshot.optLong("session", -1) != captured.generation
                         || !isVideoAllowed(captured.profile, captured.video)) return;
-                history.save(captured.profile, captured.video, snapshot.getDouble("position"),
+                double position = snapshot.getDouble("position");
+                history.save(captured.profile, captured.video, position,
                         snapshot.getDouble("duration"), snapshot.optBoolean("ended"));
+                if (captured.lastPosition >= 0) screenTime.addWatched(captured.profile, position - captured.lastPosition);
+                captured.lastPosition = position;
                 if (pause && captured.profile.equals(activeProfile)) refreshHistory();
+                if (!pause && remaining(captured.profile) <= 0 && root.getChildAt(0) == playerShell) {
+                    // Today's time is up: stop the video and say goodbye for today.
+                    closePlayer();
+                    showLimitReached(captured.profile);
+                }
             } catch (Exception ignored) { }
         });
     }
@@ -764,6 +784,8 @@ public final class MainActivity extends Activity {
         final String profile;
         final VideoStore.Video video;
         final double start;
+        /** Last player position seen, to count only real watching towards the daily limit. */
+        double lastPosition = -1;
         PlaybackSession(long generation, String profile, VideoStore.Video video, double start) {
             this.generation = generation; this.profile = profile; this.video = video; this.start = start;
         }
@@ -787,12 +809,19 @@ public final class MainActivity extends Activity {
             size.setMargins(dp(60), dp(10), dp(60), dp(10));
             content.addView(button, size);
         }
+        LinearLayout small = new LinearLayout(this);
+        small.setGravity(Gravity.CENTER);
+        Button limits = button("⏱  Časové limity", NAVY);
+        limits.setOnClickListener(v -> chooseLimits());
         Button pin = button("🔒  Změnit PIN", NAVY);
         pin.setOnClickListener(v -> changePin());
-        LinearLayout.LayoutParams pinSize = new LinearLayout.LayoutParams(dp(260), dp(52));
-        pinSize.gravity = Gravity.CENTER_HORIZONTAL;
-        pinSize.setMargins(0, dp(14), 0, 0);
-        content.addView(pin, pinSize);
+        LinearLayout.LayoutParams limitsSize = new LinearLayout.LayoutParams(dp(260), dp(52));
+        limitsSize.setMargins(0, 0, dp(16), 0);
+        small.addView(limits, limitsSize);
+        small.addView(pin, new LinearLayout.LayoutParams(dp(260), dp(52)));
+        LinearLayout.LayoutParams smallSize = new LinearLayout.LayoutParams(-1, -2);
+        smallSize.setMargins(0, dp(14), 0, 0);
+        content.addView(small, smallSize);
         if (television) addPairing(content);
         else addHouseholdSync(content);
         PhoneVideoServer server = LanService.server();
@@ -963,6 +992,84 @@ public final class MainActivity extends Activity {
                 content.addView(qrRow, wide());
             } catch (Exception ignored) { } // the code above is enough to pair by hand
         }
+    }
+
+    // ---- Daily screen-time limits per profile ----
+
+    /** Seconds the profile may still watch today on this device ({@link Long#MAX_VALUE} = no limit). */
+    private long remaining(String profile) {
+        return profile == null ? Long.MAX_VALUE : screenTime.remainingSeconds(profile, store.dailyLimit(profile));
+    }
+
+    /** Shown instead of the profile when today's time is used up; a parent can allow more with the PIN. */
+    private void showLimitReached(String profile) {
+        currentGallery = null;
+        activeProfile = profile; // Back returns to the profile tiles
+        VideoStore.Profile meta = store.profile(profile);
+        LinearLayout screen = page();
+        screen.setGravity(Gravity.CENTER);
+        TextView moon = text("🌙", 64, Color.WHITE);
+        moon.setGravity(Gravity.CENTER);
+        TextView heading = title("Pro dnešek je to všechno", 30);
+        heading.setGravity(Gravity.CENTER);
+        TextView message = text((meta == null ? "" : meta.name + ", ") + "dnešní čas na videa vypršel. Zítra zase!", 20, Color.LTGRAY);
+        message.setGravity(Gravity.CENTER);
+        Button back = bigButton("Zpět na profily", NAVY);
+        back.setOnClickListener(v -> showProfilePicker());
+        Button more = button("Rodič: přidat čas", Color.rgb(70, 74, 86));
+        more.setOnClickListener(v -> requestPin(() -> allowMoreTime(profile)));
+        screen.addView(moon, wide());
+        screen.addView(heading, wide());
+        screen.addView(message, wide());
+        LinearLayout.LayoutParams backSize = new LinearLayout.LayoutParams(dp(360), dp(78));
+        backSize.setMargins(0, dp(24), 0, dp(10));
+        screen.addView(back, backSize);
+        screen.addView(more, new LinearLayout.LayoutParams(dp(360), dp(56)));
+        render(screen);
+        back.requestFocus();
+    }
+
+    private void allowMoreTime(String profile) {
+        int[] minutes = {15, 30, 60};
+        new AlertDialog.Builder(this).setTitle("Přidat čas jen pro dnešek")
+                .setItems(new String[]{"+ 15 minut", "+ 30 minut", "+ 1 hodina"}, (dialog, which) -> {
+                    screenTime.allowMore(profile, minutes[which]);
+                    activeProfile = profile;
+                    activeChannelFilter = null;
+                    showLibrary();
+                }).setNegativeButton("Zrušit", null).show();
+    }
+
+    private static String limitLabel(int minutes) {
+        if (minutes <= 0) return "bez limitu";
+        return minutes % 60 == 0 ? (minutes / 60) + " h denně" : minutes + " min denně";
+    }
+
+    /** Správce: daily limit for each profile. */
+    private void chooseLimits() {
+        List<VideoStore.Profile> profiles = store.profiles();
+        String[] labels = new String[profiles.size()];
+        for (int i = 0; i < labels.length; i++)
+            labels[i] = profiles.get(i).emoji + "   " + profiles.get(i).name + "  –  " + limitLabel(store.dailyLimit(profiles.get(i).id));
+        new AlertDialog.Builder(this).setTitle("Časové limity")
+                .setItems(labels, (dialog, which) -> chooseLimit(profiles.get(which)))
+                .setNegativeButton("Hotovo", null).show();
+    }
+
+    private void chooseLimit(VideoStore.Profile profile) {
+        int[] options = {0, 30, 45, 60, 90, 120};
+        String[] labels = new String[options.length];
+        int current = store.dailyLimit(profile.id), checked = -1;
+        for (int i = 0; i < options.length; i++) {
+            labels[i] = options[i] == 0 ? "Bez limitu" : limitLabel(options[i]);
+            if (options[i] == current) checked = i;
+        }
+        new AlertDialog.Builder(this).setTitle("Denní limit – " + profile.name)
+                .setSingleChoiceItems(labels, checked, (dialog, which) -> {
+                    store.setDailyLimit(profile.id, options[which]);
+                    dialog.dismiss();
+                    chooseLimits();
+                }).setNegativeButton("Zrušit", null).show();
     }
 
     /** New parent PIN, typed twice. The parent area is already unlocked by the current PIN. */

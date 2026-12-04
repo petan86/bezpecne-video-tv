@@ -14,7 +14,7 @@ import static org.junit.Assert.*;
 
 /** TV is the hub; a tablet queues its changes, sends them, then takes the TV's state. */
 public class HouseholdSyncTest {
-    private static SharedPreferences memoryPrefs() {
+    static SharedPreferences memoryPrefs() {
         Map<String, Object> values = new HashMap<>();
         Map<String, Object> pending = new HashMap<>();
         SharedPreferences.Editor editor = (SharedPreferences.Editor) Proxy.newProxyInstance(
@@ -140,6 +140,20 @@ public class HouseholdSyncTest {
         assertTrue(tv.isBuiltInRemoved("matysek", "UCAugiH1MZcHcsbnWv31JrOg"));
         List<VideoStore.Video> videos = tv.videos("matysek");
         assertEquals(category, videos.get(0).categoryId);
+    }
+
+    @Test public void dailyLimitsAreSharedWithTheTv() throws Exception {
+        VideoStore tv = new VideoStore(memoryPrefs()), tablet = new VideoStore(memoryPrefs());
+        tablet.setDailyLimit("matysek", 45);
+        tablet.startSync("http://tv:32796", "759993");
+        sync(tablet, tv);
+        assertEquals("a limit set before pairing reaches the TV", 45, tv.dailyLimit("matysek"));
+        tv.setDailyLimit("filipek", 60);
+        tablet.setDailyLimit("matysek", 30);
+        sync(tablet, tv);
+        assertEquals(30, tv.dailyLimit("matysek"));
+        assertEquals(60, tablet.dailyLimit("filipek"));
+        assertFalse(tv.setDailyLimit("matysek", 5000));
     }
 
     @Test public void invalidChangesFromTheNetworkAreIgnored() throws Exception {
