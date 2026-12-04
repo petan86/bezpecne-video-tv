@@ -29,8 +29,50 @@ public final class ShareActivity extends Activity {
             finish();
             return;
         }
-        showProgress("Hledám televizi…");
-        new TvFinder(this).find(this::chooseTv);
+        chooseLocalProfile();
+    }
+
+    /**
+     * YouTube → Share → Bezpečné video: save to a profile on this device. Other devices (a phone)
+     * can still send the video to the TV with the last item.
+     */
+    private void chooseLocalProfile() {
+        if (!cz.petr.bezpecnevideo.LocalLibrary.understands(link)) {
+            Toast.makeText(this, "Sdílej odkaz na video nebo kanál z aplikace YouTube.", Toast.LENGTH_LONG).show();
+            finish();
+            return;
+        }
+        List<cz.petr.bezpecnevideo.LocalLibrary.Profile> profiles = cz.petr.bezpecnevideo.LocalLibrary.profiles(this);
+        String[] labels = new String[profiles.size() + 1];
+        for (int i = 0; i < profiles.size(); i++) labels[i] = profiles.get(i).label;
+        labels[profiles.size()] = "📺   Poslat do televize…";
+        dialog().setTitle("Do jakého profilu?")
+                .setItems(labels, (d, which) -> {
+                    if (which == profiles.size()) {
+                        showProgress("Hledám televizi…");
+                        new TvFinder(this).find(this::chooseTv);
+                    } else saveHere(profiles.get(which));
+                })
+                .setNegativeButton("Zrušit", (d, which) -> finish())
+                .show();
+    }
+
+    private void saveHere(cz.petr.bezpecnevideo.LocalLibrary.Profile profile) {
+        showProgress("Ukládám…");
+        network.execute(() -> {
+            String message;
+            boolean ok;
+            try { message = cz.petr.bezpecnevideo.LocalLibrary.add(this, link, profile.id); ok = true; }
+            catch (Exception error) { message = error.getMessage(); ok = false; }
+            String shown = message;
+            boolean saved = ok;
+            runOnUiThread(() -> {
+                if (isFinishing()) return;
+                hideProgress();
+                if (saved) { Toast.makeText(this, shown, Toast.LENGTH_LONG).show(); finish(); }
+                else dialog().setTitle("Nepovedlo se").setMessage(shown).setPositiveButton("OK", (d, w) -> finish()).show();
+            });
+        });
     }
 
     private void chooseTv(List<Tv> found) {

@@ -94,16 +94,13 @@ public final class MainActivity extends Activity {
     private boolean adminSearch;
     private long searchGeneration;
     private boolean onProfilePicker;
+    /** TV: PC page, phone sharing to the TV, D-pad. Tablet or phone: videos come from the YouTube app's Share. */
+    private boolean television;
     private final AppUpdater updater = new AppUpdater(this);
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
-        if (!LanService.isTelevision(this)) {
-            // The same APK on a phone is the sharing companion, not the children's app.
-            startActivity(new android.content.Intent(this, cz.petr.bezpecnevideo.share.SetupActivity.class));
-            finish();
-            return;
-        }
+        television = LanService.isTelevision(this);
         store = new VideoStore(this);
         history = new WatchHistory(this);
         root = new FrameLayout(this);
@@ -723,6 +720,9 @@ public final class MainActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         if (webView != null) webView.onResume();
+        // Tablet/phone: coming back from the YouTube app after sharing, show the newly added video.
+        if (!television && store != null && activeProfile != null && currentGallery != null
+                && root.getChildAt(0) == currentGallery) showLibrary();
         if (onProfilePicker) updater.checkQuietly(() -> onProfilePicker && !isFinishing());
         if (webView == retainedPlayer && playbackSession != null) {
             retainedPlayer.evaluateJavascript("if(window.resumeTracking)resumeTracking();", null);
@@ -760,7 +760,7 @@ public final class MainActivity extends Activity {
         content.addView(header("Správce", "Hotovo", v -> showProfilePicker()));
         content.addView(space(16));
         Button add = bigButton("➕   Přidat nové video", Color.rgb(230, 33, 23));
-        add.setOnClickListener(v -> askSearchText());
+        add.setOnClickListener(v -> { if (television) askSearchText(); else explainSharing(); });
         Button update = bigButton("⬇   Aktualizovat aplikaci", Color.rgb(42, 106, 72));
         update.setOnClickListener(v -> new AppUpdater(this).checkAndInstall());
         Button newProfile = bigButton("👤   Nový profil", Color.rgb(54, 123, 245));
@@ -776,7 +776,34 @@ public final class MainActivity extends Activity {
         pinSize.gravity = Gravity.CENTER_HORIZONTAL;
         pinSize.setMargins(0, dp(14), 0, 0);
         content.addView(pin, pinSize);
-        // Pairing code for the PC page and phones; visible only here, behind the parent PIN.
+        if (television) addPairing(content);
+        PhoneVideoServer server = LanService.server();
+        String pc = server != null && server.isOpen() ? "   •   Správa obsahu z PC: " + server.origin() + "/" : "";
+        TextView info = text("Verze " + installedVersion() + pc, 14, Color.GRAY);
+        info.setGravity(Gravity.CENTER);
+        content.addView(space(18));
+        content.addView(info, wide());
+        render(scroll(content));
+        add.requestFocus();
+    }
+
+    /** Tablet or phone: videos are added from the YouTube app on this device. */
+    private void explainSharing() {
+        new AlertDialog.Builder(this).setTitle("Přidat nové video")
+                .setMessage("1. Otevři aplikaci YouTube.\n2. U videa nebo kanálu klepni na Sdílet.\n"
+                        + "3. Vyber Bezpečné video a profil.\n\nVideo se hned objeví v tom profilu.")
+                .setPositiveButton("Otevřít YouTube", (dialog, which) -> {
+                    android.content.Intent youtube = getPackageManager().getLaunchIntentForPackage("com.google.android.youtube");
+                    if (youtube == null) youtube = new android.content.Intent(android.content.Intent.ACTION_VIEW,
+                            android.net.Uri.parse("https://m.youtube.com/"));
+                    try { startActivity(youtube); }
+                    catch (Exception error) { Toast.makeText(this, "YouTube se nepodařilo otevřít.", Toast.LENGTH_LONG).show(); }
+                })
+                .setNegativeButton("Zavřít", null).show();
+    }
+
+    /** TV only: pairing code and QR for phones and the PC page, behind the parent PIN. */
+    private void addPairing(LinearLayout content) {
         String code = store.pairingCode();
         LinearLayout pairing = new LinearLayout(this);
         pairing.setGravity(Gravity.CENTER);
@@ -812,14 +839,6 @@ public final class MainActivity extends Activity {
                 content.addView(qrRow, wide());
             } catch (Exception ignored) { } // the code above is enough to pair by hand
         }
-        PhoneVideoServer server = LanService.server();
-        String pc = server != null && server.isOpen() ? "   •   Správa obsahu z PC: " + server.origin() + "/" : "";
-        TextView info = text("Verze " + installedVersion() + pc, 14, Color.GRAY);
-        info.setGravity(Gravity.CENTER);
-        content.addView(space(18));
-        content.addView(info, wide());
-        render(scroll(content));
-        add.requestFocus();
     }
 
     /** New parent PIN, typed twice. The parent area is already unlocked by the current PIN. */

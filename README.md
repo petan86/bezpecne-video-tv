@@ -64,6 +64,13 @@ knihovně [youtube-official](youtube-official/):
 Některá videa autoři nepovolují přehrávat mimo YouTube; aplikace to oznámí. Bez
 přihlášeného YouTube Premium může přehrávač zobrazovat reklamy.
 
+## Tablet a telefon s Androidem
+
+Stejné APK funguje i na tabletu a telefonu jako samostatná dětská aplikace: vlastní profily,
+povolená videa a přehrávání, bez TV. Videa se přidávají z aplikace YouTube na tom samém zařízení:
+**Sdílet → Bezpečné video → profil**. Ve stejné nabídce je i položka *Poslat do televize…*.
+Správce na tabletu ukáže návod a tlačítko *Otevřít YouTube*.
+
 ## Sdílení videí z telefonu (bez API klíče)
 
 V aplikaci YouTube na telefonu: **Sdílet → Bezpečné video → profil**. Video se přes domácí
