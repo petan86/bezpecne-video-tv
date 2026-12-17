@@ -19,6 +19,15 @@ final class ChannelCatalog {
         String cacheKey = key + ":" + channel;
         Page cached = firstPages.get(cacheKey);
         if (token.isEmpty() && cached != null && System.currentTimeMillis() - cached.loaded < 300000) return cached;
+        if (key.isEmpty()) {
+            // Bez API klíče: celý archiv přes rozhraní webu YouTube (asi 30 videí na stránku).
+            ChannelBrowse.Result result = ChannelBrowse.load(channel, token);
+            List<VideoStore.Video> videos = new ArrayList<>();
+            for (String[] video : result.videos) videos.add(new VideoStore.Video(video[0], video[1] + "  •  " + title, channel));
+            Page page = new Page(videos, result.next);
+            if (token.isEmpty()) firstPages.put(cacheKey, page);
+            return page;
+        }
         YouTubeDataApi api = clients.computeIfAbsent(key, OfficialYouTube::api);
         cz.petr.youtube.Page<VideoItem> result = api.channelUploads(channel, token);
         List<VideoStore.Video> videos = new ArrayList<>();

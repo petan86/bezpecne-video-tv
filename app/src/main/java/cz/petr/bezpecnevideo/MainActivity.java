@@ -191,8 +191,20 @@ public final class MainActivity extends Activity {
         button.setPadding(dp(20), dp(12), dp(20), dp(12));
         button.setBackgroundTintList(android.content.res.ColorStateList.valueOf(color));
         button.setFocusable(true);
-        button.setOnFocusChangeListener((v, focused) -> v.animate().scaleX(focused ? 1.06f : 1f).scaleY(focused ? 1.06f : 1f).setDuration(120).start());
+        button.setOnFocusChangeListener((v, focused) -> {
+            v.setForeground(focused ? focusRing(12) : null);
+            v.animate().scaleX(focused ? 1.06f : 1f).scaleY(focused ? 1.06f : 1f).setDuration(120).start();
+        });
         return button;
+    }
+
+    /** Oranžový obrys vybrané dlaždice: kreslí se přes ni, takže ho nepřekryje barva profilu ani kanálu. */
+    private GradientDrawable focusRing(int radiusDp) {
+        GradientDrawable ring = new GradientDrawable();
+        ring.setColor(Color.TRANSPARENT);
+        ring.setStroke(dp(5), ORANGE);
+        ring.setCornerRadius(dp(radiusDp));
+        return ring;
     }
 
     private void showLibrary() {
@@ -366,8 +378,10 @@ public final class MainActivity extends Activity {
             activeChannelFilter = channelId;
             showLibrary();
         });
-        chip.setOnFocusChangeListener((v, focused) -> v.animate()
-                .scaleX(focused ? 1.08f : 1f).scaleY(focused ? 1.08f : 1f).setDuration(100).start());
+        chip.setOnFocusChangeListener((v, focused) -> {
+            v.setForeground(focused ? focusRing(10) : null);
+            v.animate().scaleX(focused ? 1.08f : 1f).scaleY(focused ? 1.08f : 1f).setDuration(100).start();
+        });
         GradientDrawable background = new GradientDrawable();
         background.setColor(selected ? Color.WHITE : Color.rgb(48, 50, 57));
         background.setCornerRadius(dp(10));
@@ -381,13 +395,16 @@ public final class MainActivity extends Activity {
 
     private void loadChannelFeed(String channelId, String channelTitle, int languagePriority, LinearLayout content,
                                  VideoGallery grid, TextView loading, Set<String> displayed) {
-        if (!store.apiKey().isEmpty()) {
-            Button more = button("Načítám " + channelTitle + "…", NAVY);
-            content.addView(more, wide());
-            if (loading.getParent() == content) content.removeView(loading);
-            loadCatalogPage(channelId, channelTitle, languagePriority, "", content, grid, displayed, more);
-            return;
-        }
+        // Celý archiv po stránkách: s API klíčem přes oficiální API, bez klíče přes rozhraní webu YouTube.
+        Button more = button("Načítám " + channelTitle + "…", NAVY);
+        content.addView(more, wide());
+        if (loading.getParent() == content) content.removeView(loading);
+        loadCatalogPage(channelId, channelTitle, languagePriority, "", content, grid, displayed, more);
+    }
+
+    /** Krátký seznam novinek kanálu (RSS, asi 15 videí): záloha, když archiv bez klíče nejde načíst. */
+    private void loadRssFeed(String channelId, String channelTitle, int languagePriority, LinearLayout content,
+                             VideoGallery grid, TextView loading, Set<String> displayed) {
         List<VideoStore.Video> cached = channelCache.get(channelId);
         if (cached != null) {
             grid.addVideos(cached, languagePriority);
@@ -468,11 +485,18 @@ public final class MainActivity extends Activity {
             } catch (Exception error) {
                 runOnUiThread(() -> {
                     if (!isCurrentLibrary(content)) return;
+                    if (key.isEmpty() && token.isEmpty()) {
+                        // YouTube rozhraní webu změnil nebo nefunguje: aspoň novinky z RSS.
+                        content.removeView(more);
+                        loadRssFeed(channelId, title, priority, content, grid, new TextView(this), displayed);
+                        return;
+                    }
                     more.setEnabled(true);
                     more.setText("Zkusit znovu – " + title);
                     more.setOnClickListener(v -> loadCatalogPage(channelId, title, priority, token,
                             content, grid, displayed, more));
-                    Toast.makeText(this, OfficialYouTube.explain(error), Toast.LENGTH_LONG).show();
+                    Toast.makeText(this, key.isEmpty() ? "Nepodařilo se připojit k YouTube. Zkontrolujte internet."
+                            : OfficialYouTube.explain(error), Toast.LENGTH_LONG).show();
                 });
             }
         });
