@@ -1,4 +1,14 @@
 'use strict';
+// Czech in a Czech browser, English elsewhere. Elements with data-en get their English text.
+const CS = typeof navigator === 'undefined' || !navigator.language || /^cs\b/i.test(navigator.language);
+function T(cs, en) { return CS ? cs : en; }
+if (!CS && typeof document.querySelectorAll === 'function') {
+    document.documentElement.lang = 'en';
+    document.querySelectorAll('[data-en]').forEach(node => { node.innerHTML = node.getAttribute('data-en'); });
+    document.querySelectorAll('[data-en-placeholder]').forEach(node => { node.placeholder = node.getAttribute('data-en-placeholder'); });
+    document.querySelectorAll('[data-en-alt]').forEach(node => { node.alt = node.getAttribute('data-en-alt'); });
+    if (document.title) document.title = document.querySelector('meta[name=title-en]')?.content || document.title;
+}
 // Opened by the one-action iPhone shortcut: /sdilet?url=<link shared from the YouTube app>.
 const $ = id => document.getElementById(id);
 let token = '';
@@ -21,7 +31,7 @@ async function pair(code) {
     const result = await response.json();
     if (!response.ok) {
         if (response.status === 403) try { localStorage.removeItem('pairCode'); } catch (_) { }
-        throw new Error(result.error || 'Kód nesouhlasí.');
+        throw new Error(result.error || T('Kód nesouhlasí.', 'Wrong code.'));
     }
     token = result.token;
     try { localStorage.setItem('pairCode', code); } catch (_) { }
@@ -33,15 +43,15 @@ async function call(path, data, retried = false) {
         response = await fetch(path, {method: 'POST', headers: {'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token},
             body: JSON.stringify(data), cache: 'no-store'});
     } catch (_) {
-        throw new Error('TV neodpovídá. Je zapnutá a je iPhone na stejné Wi-Fi?');
+        throw new Error(T('TV neodpovídá. Je zapnutá a je iPhone na stejné Wi-Fi?', 'The app is not responding. Is it open, and is this phone on the same Wi-Fi?'));
     }
     const result = await response.json();
     if (response.status === 403 && !retried && savedCode()) {
         // The TV restarted or issued a new code: pair again once with the remembered code.
         try { await pair(savedCode()); return await call(path, data, true); } catch (_) { }
     }
-    if (response.status === 403) { askCode(); throw new Error('Je potřeba kód z TV.'); }
-    if (!response.ok) throw new Error(result.error || 'Nepodařilo se to.');
+    if (response.status === 403) { askCode(); throw new Error(T('Je potřeba kód z TV.', 'The code from the app is needed.')); }
+    if (!response.ok) throw new Error(result.error || T('Nepodařilo se to.', 'That did not work.'));
     return result;
 }
 
@@ -54,9 +64,8 @@ function askCode() {
 function showSetup(userAgent) {
     $('pairing').hidden = true;
     if (/Android/i.test(userAgent || '')) {
-        // The Android app receives the TV address and code through its own link.
-        $('pairApp').href = 'bezpecnevideo://pair?tv=' + encodeURIComponent(location.origin)
-            + '&code=' + encodeURIComponent(savedCode());
+        // Android: links are pasted on the main page (the code is already remembered in this browser).
+        $('pairApp').href = location.origin + '/';
         $('android').hidden = false;
         say('');
         return;
@@ -69,13 +78,13 @@ function showSetup(userAgent) {
 
 async function show(link) {
     $('pairing').hidden = true;
-    say('Načítám…');
+    say(T('Načítám…', 'Loading…'));
     const video = await call('/api/preview', {url: link});
     const list = await call('/api/list', {});
     const channel = video.type === 'channel';
     $('thumbnail').hidden = channel;
     if (!channel) $('thumbnail').src = 'https://i.ytimg.com/vi/' + video.id + '/mqdefault.jpg';
-    $('title').textContent = video.title || (channel ? 'Kanál YouTube' : 'Video YouTube');
+    $('title').textContent = video.title || (channel ? 'Kanál YouTube' : T('Video YouTube', 'YouTube video'));
     $('note').textContent = channel ? '📺 Celý kanál – povolí se i jeho budoucí videa.' : (video.author || '');
     const box = $('profiles');
     box.textContent = '';
@@ -93,11 +102,11 @@ async function show(link) {
 async function add(video, profile) {
     const buttons = Array.from($('profiles').querySelectorAll('button'));
     buttons.forEach(button => { button.disabled = true; });
-    say('Posílám do TV…');
+    say(T('Posílám do TV…', 'Sending…'));
     try {
         await call('/api/add', {id: video.id, type: video.type === 'channel' ? 'channel' : 'video',
             title: video.title || '', profile: profile.id});
-        say('✓ Přidáno – ' + profile.name + '\nVideo je v TV. Můžeš se vrátit do YouTube.', 'success');
+        say(T('✓ Přidáno – ', '✓ Added – ') + profile.name + T('\nVideo je v TV. Můžeš se vrátit do YouTube.', '\nThe video is in the app. You can go back to YouTube.'), 'success');
     } catch (error) {
         say(error.message, 'error');
         buttons.forEach(button => { button.disabled = false; });

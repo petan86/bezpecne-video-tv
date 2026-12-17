@@ -30,7 +30,7 @@ final class VideoGallery extends RecyclerView {
     private long nextStableId = 1;
     private final GalleryAdapter adapter = new GalleryAdapter();
     private String focusKey;
-    private String listTitle = "Videa z povolených kanálů";
+    private String listTitle = L.t("Videa z povolených kanálů", "Videos");
 
     VideoGallery(Context context, View header, View footer, Consumer<VideoStore.Video> play,
                  Consumer<VideoStore.Video> options) {
@@ -95,17 +95,17 @@ final class VideoGallery extends RecyclerView {
         List<Row> next = new ArrayList<>();
         next.add(new Row("header", null, "", null));
         if (!continuing.isEmpty()) {
-            next.add(new Row("continueTitle", null, "Pokračovat ve sledování", null));
+            next.add(new Row("continueTitle", null, L.t("Pokračovat ve sledování", "Continue watching"), null));
             for (WatchHistory.Entry entry : continuing)
                 next.add(new Row("continue:" + entry.video.id, entry.video,
-                        "Pokračovat od " + time(entry.position), entry));
+                        L.t("Pokračovat od ", "Continue from ") + time(entry.position), entry));
         }
         next.add(new Row("allTitle", null, listTitle, null));
         for (Item item : videos) {
             WatchHistory.Entry entry = progress.get(item.video.id);
             String[] title = item.video.title.split("  •  ", 2);
             String subtitle = entry == null ? (title.length > 1 ? title[1] : "")
-                    : entry.completed ? "Zhlédnuto" : "Pokračovat od " + time(entry.position);
+                    : entry.completed ? L.t("Zhlédnuto", "Watched") : L.t("Pokračovat od ", "Continue from ") + time(entry.position);
             next.add(new Row("video:" + item.video.id, item.video, subtitle, entry));
         }
         next.add(new Row("footer", null, "", null));

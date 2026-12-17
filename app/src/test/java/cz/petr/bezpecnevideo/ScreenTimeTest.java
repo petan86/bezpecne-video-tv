@@ -6,7 +6,7 @@ import static org.junit.Assert.*;
 
 public class ScreenTimeTest {
     private final String[] day = {"2026-12-04"};
-    private final ScreenTime time = new ScreenTime(HouseholdSyncTest.memoryPrefs(), () -> day[0]);
+    private final ScreenTime time = new ScreenTime(MemoryPrefs.memoryPrefs(), () -> day[0]);
 
     @Test public void noLimitMeansUnlimited() {
         time.addWatched("matysek", 5);

@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer">
+<meta name="title-en" content="Add a video for your children">
 <title>Přidat video dětem</title>
 <link rel="icon" href="data:,">
 <style>
@@ -64,39 +65,45 @@ background:rgba(0,0,0,.75);font-size:20px;line-height:34px;font-weight:700;color
 <script src="/phone.js" defer></script>
 </head>
 <body><main>
-<div class="brand">▶ BEZPEČNÉ VIDEO</div>
-<h1>Přidat video nebo kanál dětem</h1>
-<p>Na YouTube zvol <strong>Sdílet → Kopírovat odkaz</strong> a vlož ho sem. Funguje i odkaz na celý kanál (např. youtube.com/@nazev nebo youtube.com/channel/UC…). Tuto stránku můžeš nechat otevřenou při hledání dalších videí.</p>
+<div data-en="▶ SAFE VIDEO" class="brand">▶ BEZPEČNÉ VIDEO</div>
+<h1 data-en="Add a video for your children">Přidat video dětem</h1>
+<p data-en="On YouTube choose &lt;strong&gt;Share → Copy link&lt;/strong&gt; and paste it here. You can keep this page open while looking for more videos.">Na YouTube zvol <strong>Sdílet → Kopírovat odkaz</strong> a vlož ho sem. Tuto stránku můžeš nechat otevřenou při hledání dalších videí.</p>
 <form id="pairing" hidden>
-<label for="pairCode">Kód z TV</label>
+<label data-en="Code from the app" for="pairCode">Kód z TV</label>
 <input id="pairCode" name="pairCode" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="123 456" required>
-<button type="submit">Spárovat</button>
+<button data-en="Pair" type="submit">Spárovat</button>
 </form>
 <form id="lookup">
-<label for="url">Odkaz na video nebo kanál</label>
+<label data-en="Video link" for="url">Odkaz na video</label>
 <input id="url" name="url" type="text" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="2048" placeholder="https://youtu.be/…" required>
-<button id="previewButton" type="submit">Zobrazit</button>
+<button data-en="Show" id="previewButton" type="submit">Zobrazit</button>
 </form>
 <section id="preview" hidden>
 <img id="thumbnail" alt="Náhled vybraného videa" referrerpolicy="no-referrer">
 <p id="author"></p>
-<label id="titleLabel" for="title">Název videa</label><input id="title" maxlength="180" autocomplete="off">
-<fieldset id="recipients"><legend id="recipientsLegend">Komu video povolit?</legend><div class="profiles" id="profileChoices">
-<label><input type="radio" name="profile" value="matysek" checked><span>🦊 Matýskovi</span></label>
-<label><input type="radio" name="profile" value="filipek"><span>🐸 Filípkovi</span></label>
-<label><input type="radio" name="profile" value="hudba"><span>🎵 Hudba</span></label>
-<label><input type="radio" name="profile" value="both"><span>Oběma</span></label>
+<label data-en="Video title" id="titleLabel" for="title">Název videa</label><input id="title" maxlength="180" autocomplete="off">
+<fieldset data-en="&lt;legend id=&quot;recipientsLegend&quot;&gt;Who may watch it?&lt;/legend&gt;&lt;div class=&quot;profiles&quot; id=&quot;profileChoices&quot;&gt;" id="recipients"><legend id="recipientsLegend">Komu video povolit?</legend><div class="profiles" id="profileChoices">
 </div></fieldset>
-<button id="add" type="button">Povolit video</button>
-<button id="another" class="secondary" type="button" hidden>Přidat další</button>
+<button data-en="Allow video" id="add" type="button">Povolit video</button>
+<button data-en="Add another" id="another" class="secondary" type="button" hidden>Přidat další</button>
 </section>
 <div id="status" role="status" aria-live="polite"></div>
-<p class="hint">TV a počítač musí být na stejné domácí síti. Přístup nemá časové omezení a zůstává aktivní, dokud běží aplikace v TV. Adresu nesdílejte mimo domácnost.</p>
+<p data-en="The app and this computer must be on the same home network. Access has no time limit and works while the app is open. Do not share the address outside your household." class="hint">TV a počítač musí být na stejné domácí síti. Přístup nemá časové omezení a zůstává aktivní, dokud běží aplikace v TV. Adresu nesdílejte mimo domácnost.</p>
 </main>
-<section class="manage wide" id="sharing"><h2>Sdílení z telefonu</h2>
-<p>Video najdeš v běžné aplikaci YouTube, dáš <strong>Sdílet → Bezpečné video</strong>, vybereš profil a video je hned v TV. Telefon musí být na stejné domácí Wi-Fi. API klíč není potřeba. Doporučení: v routeru nastav televizi pevnou IP adresu, ať se adresa nemění.</p>
+<section data-en="&lt;h2&gt;Sending from a phone&lt;/h2&gt;
+&lt;p&gt;The phone must be on the same home Wi-Fi as the device with Safe Video, and the app must be open. Tip: give the device a fixed IP address in your router so the address does not change.&lt;/p&gt;
+&lt;h3&gt;Android&lt;/h3&gt;
+&lt;p&gt;Open this page in the phone&#x27;s browser and on YouTube choose &lt;strong&gt;Share → Copy link&lt;/strong&gt; for a video. Paste the link here.&lt;/p&gt;
+&lt;h3&gt;iPhone – shortcut (set up once, about a minute)&lt;/h3&gt;
+&lt;ol class=&quot;steps&quot;&gt;
+&lt;li&gt;Open &lt;strong&gt;Shortcuts&lt;/strong&gt; → &lt;strong&gt;+&lt;/strong&gt; and name the shortcut &lt;em&gt;Safe Video&lt;/em&gt;.&lt;/li&gt;
+&lt;li&gt;Tap &lt;strong&gt;ⓘ&lt;/strong&gt; and turn on &lt;strong&gt;Show in Share Sheet&lt;/strong&gt;.&lt;/li&gt;
+&lt;li&gt;Add a single action &lt;strong&gt;Open URLs&lt;/strong&gt;. As the address type &lt;code&gt;&lt;span class=&quot;origin&quot;&gt;http://…&lt;/span&gt;/sdilet?url=&lt;/code&gt; and right after the equals sign insert the &lt;em&gt;Shortcut Input&lt;/em&gt; variable.&lt;/li&gt;
+&lt;/ol&gt;
+&lt;p&gt;Use: on YouTube &lt;strong&gt;Share → More → Safe Video&lt;/strong&gt;. A page with the video and profile buttons opens. Tap a profile and you are done. The first time the page asks for the code from the app, then it remembers it.&lt;/p&gt;" class="manage wide" id="sharing"><h2>Posílání z telefonu</h2>
+<p>Telefon musí být na stejné domácí Wi-Fi jako zařízení s Bezpečným videem a aplikace na něm musí být zapnutá. Doporučení: v routeru nastav zařízení pevnou IP adresu, ať se adresa nemění.</p>
 <h3>Android</h3>
-<p>Do telefonu nainstaluj <strong>stejnou aplikaci jako na TV</strong> (APK z <a href="https://github.com/petan86/bezpecne-video-tv/releases" target="_blank" rel="noopener noreferrer">GitHub Releases</a>). V telefonu se sama přepne do režimu sdílení a televizi najde sama. Při prvním sdílení si řekne o kód z TV (Správce). Kdyby televizi nenašla, zadej v ní adresu <code class="origin">http://…</code>.</p>
+<p>Otevři tuto stránku v prohlížeči telefonu a v YouTube u videa zvol <strong>Sdílet → Kopírovat odkaz</strong>. Odkaz vlož sem.</p>
 <h3>iPhone – zkratka (jednou nastavit, asi minuta)</h3>
 <ol class="steps">
 <li>Otevři aplikaci <strong>Zkratky</strong> → <strong>+</strong> a zkratku pojmenuj <em>Bezpečné video</em>.</li>
@@ -105,7 +112,9 @@ background:rgba(0,0,0,.75);font-size:20px;line-height:34px;font-weight:700;color
 </ol>
 <p>Použití: v YouTube <strong>Sdílet → Více → Bezpečné video</strong>. Otevře se stránka s videem a tlačítky profilů. Klepneš na profil a je hotovo. Napoprvé stránka chce kód z TV (Správce, dole „Kód pro telefon a PC“), pak si ho pamatuje.</p>
 </section>
-<section class="manage wide"><h2>Povolený obsah</h2><p>Povolené kanály a ručně povolená videa. Odebrání se ihned uloží do TV.</p>
+<section data-en="&lt;h2&gt;Allowed content&lt;/h2&gt;&lt;p&gt;Allowed videos. Removing is saved in the app right away.&lt;/p&gt;
+&lt;button id=&quot;refresh&quot; class=&quot;secondary&quot; type=&quot;button&quot; style=&quot;max-width:520px&quot;&gt;Refresh list&lt;/button&gt;
+&lt;div id=&quot;managed&quot;&gt;&lt;/div&gt;" class="manage wide"><h2>Povolený obsah</h2><p>Povolená videa. Odebrání se ihned uloží do aplikace.</p>
 <button id="refresh" class="secondary" type="button" style="max-width:520px">Obnovit seznam</button>
 <div id="managed"></div></section>
 </body></html>

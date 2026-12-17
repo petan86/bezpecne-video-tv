@@ -74,6 +74,8 @@ function notifyApp(method, value) {
 function onYouTubeIframeAPIReady() {
     player = new YT.Player('player', {
         width: '100%', height: '100%',
+        // Režim se zvýšenou ochranou soukromí (aplikace pro děti).
+        host: 'https://www.youtube-nocookie.com',
         playerVars: {playsinline: 1, rel: 0, hl: 'cs', cc_load_policy: 0,
             origin: 'https://cz.petr.bezpecnevideo.app'},
         events: {

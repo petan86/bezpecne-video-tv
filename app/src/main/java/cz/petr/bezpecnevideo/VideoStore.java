@@ -39,10 +39,10 @@ final class VideoStore {
     VideoStore(Context context) {
         appContext = context.getApplicationContext() == null ? context : context.getApplicationContext();
         prefs = context.getSharedPreferences("rodicovska_sprava", Context.MODE_PRIVATE);
-        if (!prefs.contains("pin_hash")) setPin(DEFAULT_PIN);
-        removeChannel(MATYSEK, BLOCKED_BEAST_BUILDERS_CZ);
-        removeChannel(FILIPEK, BLOCKED_BEAST_BUILDERS_CZ);
+        // Veřejná verze: žádný výchozí PIN, rodič si ho nastaví při prvním spuštění.
     }
+
+    boolean hasPin() { return !prefs.getString("pin_hash", "").isEmpty(); }
 
     List<Video> videos(String profile) {
         List<Video> result = new ArrayList<>();
@@ -50,7 +50,7 @@ final class VideoStore {
             JSONArray values = new JSONArray(prefs.getString("videos_" + profile, "[]"));
             for (int i = 0; i < values.length(); i++) {
                 JSONObject item = values.getJSONObject(i);
-                result.add(new Video(item.getString("id"), item.optString("title", "Povolené video"), "",
+                result.add(new Video(item.getString("id"), item.optString("title", L.t("Povolené video", "Allowed video")), "",
                         item.optString("category", "")));
             }
         } catch (JSONException ignored) { }
@@ -73,12 +73,9 @@ final class VideoStore {
         return result;
     }
 
-    /** All profiles in display order: the three original ones first, then profiles the parent created. */
+    /** Profiles the parent created, in order. The public version has no preset profiles. */
     List<Profile> profiles() {
         List<Profile> result = new ArrayList<>();
-        result.add(new Profile(MATYSEK, "Matýsek", "🦊", 0xFF367BF5, false));
-        result.add(new Profile(FILIPEK, "Filípek", "🐸", 0xFF22A06B, false));
-        result.add(new Profile(HUDBA, "Hudba", "🎵", 0xFF8E44D2, false));
         try {
             JSONArray values = new JSONArray(prefs.getString("custom_profiles", "[]"));
             for (int i = 0; i < values.length(); i++) {
@@ -143,7 +140,7 @@ final class VideoStore {
         if (id == null) return false;
         List<Video> current = videos(profile);
         for (Video video : current) if (video.id.equals(id)) return true;
-        String clean = title.trim().isEmpty() ? "Povolené video" : title.trim();
+        String clean = title.trim().isEmpty() ? L.t("Povolené video", "Allowed video") : title.trim();
         current.add(new Video(id, clean));
         save(profile, current);
         journal("addVideo", "profile", profile, "id", id, "title", clean);
@@ -408,7 +405,6 @@ final class VideoStore {
         JSONArray ops = pendingOps();
         ops.put(change);
         prefs.edit().putString("sync_ops", ops.toString()).apply();
-        if (appContext != null) LibrarySync.soon(appContext);
     }
 
     private void journal(String name, String... keyValues) {
@@ -534,6 +530,16 @@ final class VideoStore {
         }
     }
 
+    /** První odkaz na video v textu ze Sdílet nebo schránky („Podívej… https://youtu.be/…“). */
+    static String findVideoId(String text) {
+        if (text == null) return null;
+        for (String word : text.trim().split("\\s+")) {
+            String id = extractVideoId(word);
+            if (id != null && (word.length() == 11 || word.toLowerCase(java.util.Locale.ROOT).contains("youtu"))) return id;
+        }
+        return null;
+    }
+
     static String extractVideoId(String value) {
         if (value == null) return null;
         String text = value.trim();
@@ -600,10 +606,7 @@ final class VideoStore {
         }
         /** Czech dative for messages such as "Video bylo povoleno Matýskovi". */
         String dative() {
-            if (MATYSEK.equals(id)) return "Matýskovi";
-            if (FILIPEK.equals(id)) return "Filípkovi";
-            if (HUDBA.equals(id)) return "do Hudby";
-            return "do profilu " + name;
+            return L.t("do profilu ", "to profile ") + name;
         }
         JSONObject toJson() throws JSONException {
             return new JSONObject().put("id", id).put("name", name).put("emoji", emoji).put("color", color);

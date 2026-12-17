@@ -54,11 +54,6 @@ public final class MainActivity extends Activity {
     private static final int ORANGE = Color.rgb(252, 163, 17);
     private static final int DARK = Color.rgb(14, 16, 21);
     private static final int SURFACE = Color.rgb(28, 31, 38);
-    private static final String SLIVKI_CHANNEL = "UCAugiH1MZcHcsbnWv31JrOg";
-    private static final String PAW_PATROL_CZECH_CHANNEL = "UCW1ve7KG4v-MSKkaf0Oq1Mg";
-    private static final String CRUNCHLABS_CHANNEL = "UCY1kMZp36IQSyNx_9h4mpCg";
-    private static final String EVERY_BRICK_CHANNEL = "UC_F-J5mjvV80iU9NVz32alg";
-    private static final String KIDIBLI_CHANNEL = "UCUmv8pEGQInRObxBiB7ZMsg";
     private VideoStore store;
     private WatchHistory history;
     private ScreenTime screenTime;
@@ -85,19 +80,14 @@ public final class MainActivity extends Activity {
     private WebView retainedPlayer;
     private View retainedLibrary;
     private String requestedVideo;
-    private final ChannelCatalog catalog = new ChannelCatalog();
     private final ExecutorService channelExecutor = Executors.newFixedThreadPool(3);
-    private final Map<String, List<VideoStore.Video>> channelCache = new ConcurrentHashMap<>();
-    private final Map<String, Long> channelCacheTime = new ConcurrentHashMap<>();
     private FrameLayout root;
     private View customView;
     private WebChromeClient.CustomViewCallback customViewCallback;
     private boolean adminSearch;
-    private long searchGeneration;
     private boolean onProfilePicker;
     /** TV: PC page, phone sharing to the TV, D-pad. Tablet or phone: videos come from the YouTube app's Share. */
     private boolean television;
-    private final AppUpdater updater = new AppUpdater(this);
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -119,8 +109,83 @@ public final class MainActivity extends Activity {
             } else if (onProfilePicker) showProfilePicker();
         });
         LanService.start(this);
-        LanService.setLibraryListener(this::refreshAfterSync);
-        LibrarySync.setListener(this::refreshAfterSync);
+        // Veřejná verze nemá výchozí PIN: rodič si ho nastaví hned při prvním spuštění.
+        if (!store.hasPin()) askFirstPin();
+        else handleShared(getIntent());
+    }
+
+    @Override protected void onNewIntent(android.content.Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleShared(intent);
+    }
+
+    /** Tablet a telefon: YouTube → Sdílet → Bezpečné video. Rodič odemkne PINem a vybere profil. */
+    private void handleShared(android.content.Intent intent) {
+        if (intent == null || !android.content.Intent.ACTION_SEND.equals(intent.getAction())) return;
+        String text = intent.getStringExtra(android.content.Intent.EXTRA_TEXT);
+        intent.setAction(null); // po otočení obrazovky se nepřidává znovu
+        String id = VideoStore.findVideoId(text);
+        if (id == null) {
+            Toast.makeText(this, L.t("Tohle není odkaz na video z YouTube.", "This is not a link to a YouTube video."), Toast.LENGTH_LONG).show();
+            return;
+        }
+        if (!store.hasPin()) return; // první spuštění: nejdřív PIN a profil
+        if (webView != null) closePlayer();
+        requestPin(() -> addVideoTo(id, this::showProfilePicker));
+    }
+
+    /** Vybere profil, zjistí název videa a uloží ho. */
+    private void addVideoTo(String id, Runnable done) {
+        if (store.profiles().isEmpty()) {
+            Toast.makeText(this, L.t("Nejdřív vytvořte profil dítěte.", "Create a child profile first."), Toast.LENGTH_LONG).show();
+            askNewProfile();
+            return;
+        }
+        chooseProfile(L.t("Do kterého profilu?", "Which profile?"), profile -> {
+            for (VideoStore.Video video : store.videos(profile)) if (video.id.equals(id)) return true;
+            return false;
+        }, profile -> channelExecutor.execute(() -> {
+            String title = "";
+            try { title = YouTubePreview.lookup(id).optString("title", ""); } catch (Exception ignored) { }
+            String name = title;
+            runOnUiThread(() -> {
+                if (isFinishing()) return;
+                boolean ok = store.addVideo(profile, id, name);
+                Toast.makeText(this, ok ? L.t("✓ Video je povolené", "✓ The video is allowed") + (name.isEmpty() ? "" : ": " + name)
+                        : L.t("Video se nepodařilo přidat", "The video could not be added"), Toast.LENGTH_LONG).show();
+                if (ok && done != null) done.run();
+            });
+        }));
+    }
+
+    /** První spuštění: rodič nastaví PIN a pak založí první profil. */
+    private void askFirstPin() {
+        EditText first = input(L.t("PIN (4–8 číslic)", "PIN (4–8 digits)"));
+        first.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD);
+        new AlertDialog.Builder(this).setTitle(L.t("Vítejte! Nastavte rodičovský PIN", "Welcome! Set a parent PIN"))
+                .setMessage(L.t("PIN chrání Správce: přidávání videí, profily a časové limity. Děti ho nemají znát.", "The PIN protects the Parent area: adding videos, profiles and time limits. Children should not know it."))
+                .setView(first).setCancelable(false)
+                .setPositiveButton(L.t("Další", "Next"), (dialog, which) -> {
+                    String value = first.getText().toString();
+                    if (!value.matches("[0-9]{4,8}")) {
+                        Toast.makeText(this, L.t("PIN musí mít 4 až 8 číslic.", "The PIN must have 4 to 8 digits."), Toast.LENGTH_LONG).show();
+                        askFirstPin();
+                        return;
+                    }
+                    EditText again = input(L.t("Zopakujte PIN", "Repeat the PIN"));
+                    again.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD);
+                    new AlertDialog.Builder(this).setTitle(L.t("Potvrdit PIN", "Confirm PIN")).setView(again).setCancelable(false)
+                            .setPositiveButton(L.t("Uložit", "Save"), (d, w) -> {
+                                if (!value.equals(again.getText().toString())) {
+                                    Toast.makeText(this, L.t("PINy se neshodují, zkuste to znovu.", "The PINs do not match, try again."), Toast.LENGTH_LONG).show();
+                                    askFirstPin();
+                                    return;
+                                }
+                                store.setPin(value);
+                                if (store.profiles().isEmpty()) askNewProfile(); else showProfilePicker();
+                            }).show();
+                }).show();
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -157,9 +222,9 @@ public final class MainActivity extends Activity {
             size.setMargins(dp(14), 0, dp(14), 0);
             tiles.addView(tile, size);
         }
-        Button parent = profileButton("⚙", "Správce", Color.rgb(70, 74, 86), null);
+        Button parent = profileButton("⚙", L.t("Správce", "Parent area"), Color.rgb(70, 74, 86), null);
         parent.setTextSize(24);
-        parent.setContentDescription("Rodičovská správa – přidat video nebo profil");
+        parent.setContentDescription(L.t("Rodičovská správa – přidat video nebo profil", "Parent area – add a video or profile"));
         parent.setOnClickListener(v -> requestPin(this::showParentArea));
         LinearLayout.LayoutParams parentSize = new LinearLayout.LayoutParams(dp(150), dp(height));
         parentSize.setMargins(dp(14), 0, dp(14), 0);
@@ -172,7 +237,6 @@ public final class MainActivity extends Activity {
         render(scroller);
         if (first != null) first.requestFocus();
         onProfilePicker = true;
-        updater.checkQuietly(() -> onProfilePicker && !isFinishing());
     }
 
     private Button profileButton(String emoji, String name, int color, String profile) {
@@ -184,7 +248,7 @@ public final class MainActivity extends Activity {
             activeProfile = profile; activeChannelFilter = null; showLibrary();
         });
         button.setOnLongClickListener(v -> { requestPin(this::showParentArea); return true; });
-        button.setContentDescription("Otevřít profil " + name);
+        button.setContentDescription(L.t("Otevřít profil ", "Open profile ") + name);
         button.setMaxLines(3);
         button.setAllCaps(false);
         button.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
@@ -215,15 +279,6 @@ public final class MainActivity extends Activity {
             for (VideoStore.Video video : store.videos(activeProfile))
                 if (categoryId.equals(video.categoryId)) videos.add(video);
         }
-        if (builtIn(activeProfile, CRUNCHLABS_CHANNEL)
-                && (activeChannelFilter == null || CRUNCHLABS_CHANNEL.equals(activeChannelFilter))) {
-            boolean alreadyAdded = false;
-            for (VideoStore.Video video : videos) {
-                if ("16LuvR2CARA".equals(video.id)) { alreadyAdded = true; break; }
-            }
-            if (!alreadyAdded) videos.add(new VideoStore.Video("16LuvR2CARA",
-                    "Inside Disney’s Secret Engineering Lab  •  CrunchLabs – český dabing", CRUNCHLABS_CHANNEL));
-        }
         LinearLayout content = page();
         content.addView(tvHomeHeader());
         content.addView(space(12));
@@ -237,55 +292,15 @@ public final class MainActivity extends Activity {
         content.setTag(grid);
         grid.addVideos(videos, 0);
         refreshHistory();
-        TextView loading = text("Načítám náhledy z povolených kanálů…", 17, Color.LTGRAY);
-        loading.setPadding(0, dp(24), 0, dp(24));
-        content.addView(loading, wide());
         render(grid);
-        Set<String> displayed = new HashSet<>();
-        for (VideoStore.Video video : videos) displayed.add(video.id);
-        int channelCount = 0;
-        if (builtIn(activeProfile, SLIVKI_CHANNEL) && isChannelVisible(SLIVKI_CHANNEL)) {
-            channelCount++;
-            loadChannelFeed(SLIVKI_CHANNEL, "Toto je Slivki", 0, content, grid, loading, displayed);
-        }
-        if (builtIn(activeProfile, CRUNCHLABS_CHANNEL) && isChannelVisible(CRUNCHLABS_CHANNEL)) {
-            channelCount++;
-            loadChannelFeed(CRUNCHLABS_CHANNEL, "CrunchLabs – český dabing", 0, content, grid, loading, displayed);
-        }
-        if (builtIn(activeProfile, EVERY_BRICK_CHANNEL) && isChannelVisible(EVERY_BRICK_CHANNEL)) {
-            channelCount++;
-            loadChannelFeed(EVERY_BRICK_CHANNEL, "Every Brick", 1, content, grid, loading, displayed);
-        }
-        if (builtIn(activeProfile, PAW_PATROL_CZECH_CHANNEL) && isChannelVisible(PAW_PATROL_CZECH_CHANNEL)) {
-            channelCount++;
-            loadChannelFeed(PAW_PATROL_CZECH_CHANNEL, "Tlapková patrola – česky", 0, content, grid, loading, displayed);
-        }
-        if (builtIn(activeProfile, KIDIBLI_CHANNEL) && isChannelVisible(KIDIBLI_CHANNEL)) {
-            channelCount++;
-            loadChannelFeed(KIDIBLI_CHANNEL, "Kidibli", 0, content, grid, loading, displayed);
-        }
-        for (VideoStore.Channel channel : store.channels(activeProfile)) {
-            if (isChannelVisible(channel.id)) {
-                channelCount++;
-                loadChannelFeed(channel.id, channel.title, 0, content, grid, loading, displayed);
-            }
-        }
-        if (channelCount == 0) {
-            content.removeView(loading);
+        {
             if (videos.isEmpty()) {
-                TextView empty = text("Rodič zatím nepřidal žádné video.", 18, Color.LTGRAY);
+                TextView empty = text(L.t("Rodič zatím nepřidal žádné video.", "No videos have been added yet."), 18, Color.LTGRAY);
                 empty.setGravity(Gravity.CENTER);
                 empty.setPadding(0, dp(70), 0, dp(70));
                 content.addView(empty, wide());
             }
         }
-    }
-
-    /** True when channelId is a code-defined channel of this profile that the parent has not removed. */
-    private boolean builtIn(String profile, String channelId) {
-        for (String[] channel : builtInChannels(profile))
-            if (channel[0].equals(channelId)) return !store.isBuiltInRemoved(profile, channelId);
-        return false;
     }
 
     private boolean isChannelVisible(String channelId) {
@@ -295,9 +310,6 @@ public final class MainActivity extends Activity {
     private boolean isVideoAllowed(String profile, VideoStore.Video video) {
         if (profile == null) return false;
         for (VideoStore.Video approved : store.videos(profile)) if (approved.id.equals(video.id)) return true;
-        String channel = video.channelId;
-        if (channel != null && builtIn(profile, channel)) return true;
-        for (VideoStore.Channel approved : store.channels(profile)) if (approved.id.equals(channel)) return true;
         return false;
     }
 
@@ -315,8 +327,8 @@ public final class MainActivity extends Activity {
     private void videoOptions(VideoStore.Video video) {
         WatchHistory.Entry entry = history.find(activeProfile, video.id);
         new AlertDialog.Builder(this).setTitle(video.title.split("  •  ", 2)[0])
-                .setItems(new String[]{entry != null && !entry.completed ? "Pokračovat od " + VideoGallery.time(entry.position) : "Přehrát",
-                        "Přehrát od začátku"}, (dialog, which) -> play(video, which == 1)).show();
+                .setItems(new String[]{entry != null && !entry.completed ? L.t("Pokračovat od ", "Continue from ") + VideoGallery.time(entry.position) : L.t("Přehrát", "Play"),
+                        L.t("Přehrát od začátku", "Play from the start")}, (dialog, which) -> play(video, which == 1)).show();
     }
 
     private View tvHomeHeader() {
@@ -325,10 +337,10 @@ public final class MainActivity extends Activity {
         TextView playLogo = text("▶", 27, Color.WHITE);
         playLogo.setGravity(Gravity.CENTER);
         GradientDrawable red = new GradientDrawable();
-        red.setColor(Color.rgb(230, 33, 23));
+        red.setColor(ORANGE); // ne červená: nesmí připomínat logo YouTube
         red.setCornerRadius(dp(10));
         playLogo.setBackground(red);
-        TextView appName = title("  Bezpečné video", 24);
+        TextView appName = title(L.t("  Bezpečné video", "  Safe Video"), 24);
         TextView profile = text(profileName(), 18, Color.WHITE);
         profile.setGravity(Gravity.CENTER);
         profile.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
@@ -341,7 +353,7 @@ public final class MainActivity extends Activity {
         profile.setPadding(dp(18), 0, dp(18), 0);
         long left = remaining(activeProfile);
         if (left != Long.MAX_VALUE) {
-            TextView time = text("⏱ zbývá " + Math.max(1, (left + 59) / 60) + " min  ", 17, Color.rgb(252, 163, 17));
+            TextView time = text(L.t("⏱ zbývá ", "⏱ ") + Math.max(1, (left + 59) / 60) + L.t(" min  ", " min left  "), 17, Color.rgb(252, 163, 17));
             time.setGravity(Gravity.CENTER_VERTICAL);
             row.addView(time, new LinearLayout.LayoutParams(-2, dp(48)));
         }
@@ -352,20 +364,12 @@ public final class MainActivity extends Activity {
     private View categoryRow() {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
-        TextView all = categoryChip("Vše", activeChannelFilter == null, null);
+        TextView all = categoryChip(L.t("Vše", "All"), activeChannelFilter == null, null);
         row.addView(all);
         for (VideoStore.Category category : store.categories(activeProfile)) {
             String filter = "category:" + category.id;
             row.addView(categoryChip(category.title, filter.equals(activeChannelFilter), filter));
         }
-        String[][] chips = {{SLIVKI_CHANNEL, "Toto je Slivki"}, {CRUNCHLABS_CHANNEL, "CrunchLabs"},
-                {EVERY_BRICK_CHANNEL, "Every Brick"}, {PAW_PATROL_CZECH_CHANNEL, "Tlapková patrola – česky"},
-                {KIDIBLI_CHANNEL, "Kidibli"}};
-        for (String[] chip : chips)
-            if (builtIn(activeProfile, chip[0]))
-                row.addView(categoryChip(chip[1], chip[0].equals(activeChannelFilter), chip[0]));
-        for (VideoStore.Channel channel : store.channels(activeProfile))
-            row.addView(categoryChip(channel.title, channel.id.equals(activeChannelFilter), channel.id));
         return row;
     }
 
@@ -393,122 +397,6 @@ public final class MainActivity extends Activity {
         return chip;
     }
 
-    private void loadChannelFeed(String channelId, String channelTitle, int languagePriority, LinearLayout content,
-                                 VideoGallery grid, TextView loading, Set<String> displayed) {
-        // Celý archiv po stránkách: s API klíčem přes oficiální API, bez klíče přes rozhraní webu YouTube.
-        Button more = button("Načítám " + channelTitle + "…", NAVY);
-        content.addView(more, wide());
-        if (loading.getParent() == content) content.removeView(loading);
-        loadCatalogPage(channelId, channelTitle, languagePriority, "", content, grid, displayed, more);
-    }
-
-    /** Krátký seznam novinek kanálu (RSS, asi 15 videí): záloha, když archiv bez klíče nejde načíst. */
-    private void loadRssFeed(String channelId, String channelTitle, int languagePriority, LinearLayout content,
-                             VideoGallery grid, TextView loading, Set<String> displayed) {
-        List<VideoStore.Video> cached = channelCache.get(channelId);
-        if (cached != null) {
-            grid.addVideos(cached, languagePriority);
-            for (VideoStore.Video video : cached) displayed.add(video.id);
-            if (loading.getParent() == content) content.removeView(loading);
-            if (System.currentTimeMillis() - channelCacheTime.getOrDefault(channelId, 0L) < 300000) return;
-        }
-        channelExecutor.execute(() -> {
-            List<VideoStore.Video> found = new ArrayList<>();
-            HttpURLConnection connection = null;
-            try {
-                URL url = new URL("https://www.youtube.com/feeds/videos.xml?channel_id=" + channelId);
-                connection = (HttpURLConnection) url.openConnection();
-                connection.setConnectTimeout(10000);
-                connection.setReadTimeout(10000);
-                connection.setRequestProperty("User-Agent", "BezpecneVideo-TV");
-                XmlPullParser parser = Xml.newPullParser();
-                parser.setInput(connection.getInputStream(), "UTF-8");
-                boolean inEntry = false;
-                String videoId = null;
-                String videoTitle = null;
-                int event;
-                while ((event = parser.next()) != XmlPullParser.END_DOCUMENT) {
-                    String name = parser.getName();
-                    if (event == XmlPullParser.START_TAG && "entry".equals(name)) inEntry = true;
-                    else if (event == XmlPullParser.START_TAG && inEntry && "videoId".equals(name)) videoId = parser.nextText();
-                    else if (event == XmlPullParser.START_TAG && inEntry && "title".equals(name)) videoTitle = parser.nextText();
-                    else if (event == XmlPullParser.END_TAG && "entry".equals(name)) {
-                        if (videoId != null) found.add(new VideoStore.Video(videoId,
-                                (videoTitle == null ? "Video" : videoTitle) + "  •  " + channelTitle, channelId));
-                        inEntry = false; videoId = null; videoTitle = null;
-                    }
-                }
-                channelCache.put(channelId, new ArrayList<>(found));
-                channelCacheTime.put(channelId, System.currentTimeMillis());
-            } catch (Exception ignored) { }
-            finally { if (connection != null) connection.disconnect(); }
-            runOnUiThread(() -> {
-                if (!isCurrentLibrary(content)) return;
-                grid.addVideos(found, languagePriority);
-                for (VideoStore.Video video : found) displayed.add(video.id);
-                if (loading.getParent() == content) content.removeView(loading);
-                if (found.isEmpty() && cached == null)
-                    content.addView(text(channelTitle + ": videa se nepodařilo načíst. Zkuste kanál otevřít znovu.", 16, Color.LTGRAY), wide());
-            });
-        });
-    }
-
-    private void loadCatalogPage(String channelId, String title, int priority, String token,
-                                 LinearLayout content, VideoGallery grid, Set<String> displayed, Button more) {
-        more.setEnabled(false);
-        more.setText("Načítám " + title + "…");
-        String key = store.apiKey();
-        channelExecutor.execute(() -> {
-            try {
-                ChannelCatalog.Page page = catalog.load(key, channelId, title, token);
-                runOnUiThread(() -> {
-                    if (!isCurrentLibrary(content)) return;
-                    String firstNew = null;
-                    for (VideoStore.Video video : page.videos) {
-                        if (displayed.add(video.id)) {
-                            if (firstNew == null) firstNew = video.id;
-                        }
-                    }
-                    grid.addVideos(page.videos, priority);
-                    if (grid.isAttachedToWindow() && !token.isEmpty() && firstNew != null) grid.focusVideo(firstNew);
-                    more.setEnabled(true);
-                    if (page.next.isEmpty()) {
-                        more.setVisibility(View.GONE);
-                        if (page.videos.isEmpty() && token.isEmpty())
-                            content.addView(text(title + ": žádná veřejná videa.", 16, Color.LTGRAY), wide());
-                    } else {
-                        more.setText("Načíst další videa – " + title);
-                        more.setOnClickListener(v -> loadCatalogPage(channelId, title, priority, page.next,
-                                content, grid, displayed, more));
-                    }
-                });
-            } catch (Exception error) {
-                runOnUiThread(() -> {
-                    if (!isCurrentLibrary(content)) return;
-                    if (key.isEmpty() && token.isEmpty()) {
-                        // YouTube rozhraní webu změnil nebo nefunguje: aspoň novinky z RSS.
-                        content.removeView(more);
-                        loadRssFeed(channelId, title, priority, content, grid, new TextView(this), displayed);
-                        return;
-                    }
-                    more.setEnabled(true);
-                    more.setText("Zkusit znovu – " + title);
-                    more.setOnClickListener(v -> loadCatalogPage(channelId, title, priority, token,
-                            content, grid, displayed, more));
-                    Toast.makeText(this, key.isEmpty() ? "Nepodařilo se připojit k YouTube. Zkontrolujte internet."
-                            : OfficialYouTube.explain(error), Toast.LENGTH_LONG).show();
-                });
-            }
-        });
-    }
-
-
-    private boolean isCurrentLibrary(View content) {
-        return !isDestroyed() && content.getTag() == currentGallery
-                && (root.getChildAt(0) == currentGallery || retainedLibrary == currentGallery);
-    }
-
-
     @SuppressLint("SetJavaScriptEnabled")
     private void play(VideoStore.Video video) {
         play(video, false);
@@ -517,7 +405,7 @@ public final class MainActivity extends Activity {
     private void play(VideoStore.Video video, boolean fromBeginning) {
         if (!video.id.matches("[A-Za-z0-9_-]{11}")) return;
         if (!adminSearch && !isVideoAllowed(activeProfile, video)) {
-            Toast.makeText(this, "Toto video už není povolené.", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, L.t("Toto video už není povolené.", "This video is no longer allowed."), Toast.LENGTH_SHORT).show();
             return;
         }
         if (activeProfile != null && remaining(activeProfile) <= 0) { showLimitReached(activeProfile); return; }
@@ -582,8 +470,8 @@ public final class MainActivity extends Activity {
                 PlaybackSession captured = playbackSession;
                 if (captured == null || captured.generation != session || root.getChildAt(0) != playerShell) return;
                 String message = code == 101 || code == 150
-                        ? "Autor tohoto videa nepovolil přehrávání mimo YouTube."
-                        : code == 100 ? "Video už na YouTube není dostupné." : "Video se nepodařilo přehrát.";
+                        ? L.t("Autor tohoto videa nepovolil přehrávání mimo YouTube.", "The author of this video does not allow playback outside YouTube.")
+                        : code == 100 ? L.t("Video už na YouTube není dostupné.", "This video is no longer available on YouTube.") : L.t("Video se nepodařilo přehrát.", "The video could not be played.");
                 Toast.makeText(MainActivity.this, message, Toast.LENGTH_LONG).show();
                 closePlayer();
             });
@@ -604,14 +492,14 @@ public final class MainActivity extends Activity {
         LinearLayout screen = page();
         screen.setGravity(Gravity.CENTER);
         screen.setKeepScreenOn(true);
-        TextView heading = title("Další video", 30);
+        TextView heading = title(L.t("Další video", "Next video"), 30);
         heading.setGravity(Gravity.CENTER);
         TextView name = text(chosen.title.split("  •  ", 2)[0], 24, Color.WHITE);
         name.setGravity(Gravity.CENTER);
         TextView countdown = text("", 18, Color.LTGRAY);
         countdown.setGravity(Gravity.CENTER);
-        Button now = bigButton("▶   Přehrát hned", Color.rgb(230, 33, 23));
-        Button back = button("Zpět na videa", NAVY);
+        Button now = bigButton(L.t("▶   Přehrát hned", "▶   Play now"), Color.rgb(230, 33, 23));
+        Button back = button(L.t("Zpět na videa", "Back to videos"), NAVY);
         screen.addView(heading, wide());
         screen.addView(name, wide());
         screen.addView(countdown, wide());
@@ -632,7 +520,7 @@ public final class MainActivity extends Activity {
             @Override public void run() {
                 if (root.getChildAt(0) != upNextScreen) return;
                 if (seconds[0] <= 0) { start.run(); return; }
-                countdown.setText("Spustí se za " + seconds[0] + " s");
+                countdown.setText(L.t("Spustí se za ", "Starts in ") + seconds[0] + " s");
                 seconds[0]--;
                 playbackHandler.postDelayed(this, 1000);
             }
@@ -754,17 +642,7 @@ public final class MainActivity extends Activity {
                 + (playbackSession == null ? 0 : playbackSession.start) + "," + playbackGeneration + ");", null);
     }
 
-    /** Tablet or phone paired with the TV: sync when opened and every minute while on screen. */
-    private final Runnable syncTick = new Runnable() {
-        @Override public void run() {
-            if (isFinishing() || television || !LibrarySync.paired(MainActivity.this)) return;
-            LibrarySync.request(MainActivity.this);
-            playbackHandler.postDelayed(this, 60_000);
-        }
-    };
-
     @Override protected void onPause() {
-        playbackHandler.removeCallbacks(syncTick);
         playbackHandler.removeCallbacks(progressPoll);
         if (upNextCountdown != null) playbackHandler.removeCallbacks(upNextCountdown);
         if (webView == retainedPlayer) captureProgress(true);
@@ -776,12 +654,7 @@ public final class MainActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         if (webView != null) webView.onResume();
-        playbackHandler.removeCallbacks(syncTick);
-        playbackHandler.post(syncTick);
-        // Tablet/phone: coming back from the YouTube app after sharing, show the newly added video.
-        if (!television && store != null && activeProfile != null && currentGallery != null
-                && root.getChildAt(0) == currentGallery) showLibrary();
-        if (onProfilePicker) updater.checkQuietly(() -> onProfilePicker && !isFinishing());
+        LanService.start(this); // server běží, jen když je aplikace na TV zapnutá
         if (webView == retainedPlayer && playbackSession != null) {
             retainedPlayer.evaluateJavascript("if(window.resumeTracking)resumeTracking();", null);
             playbackHandler.removeCallbacks(progressPoll);
@@ -791,11 +664,9 @@ public final class MainActivity extends Activity {
 
     @Override protected void onDestroy() {
         LanService.setProfileListener(null);
-        LanService.setLibraryListener(null);
-        LibrarySync.setListener(null);
-        playbackHandler.removeCallbacks(syncTick);
         playbackHandler.removeCallbacks(progressPoll);
         channelExecutor.shutdownNow();
+        stopService(new android.content.Intent(this, LanService.class));
         cancelUpNext();
         if (webView != null && webView != retainedPlayer) webView.destroy();
         if (retainedPlayer != null) retainedPlayer.destroy();
@@ -820,24 +691,22 @@ public final class MainActivity extends Activity {
         adminSearch = false;
         currentGallery = null;
         LinearLayout content = page();
-        content.addView(header("Správce", "Hotovo", v -> showProfilePicker()));
+        content.addView(header(L.t("Správce", "Parent area"), L.t("Hotovo", "Done"), v -> showProfilePicker()));
         content.addView(space(16));
-        Button add = bigButton("➕   Přidat nové video", Color.rgb(230, 33, 23));
-        add.setOnClickListener(v -> { if (television) askSearchText(); else explainSharing(); });
-        Button update = bigButton("⬇   Aktualizovat aplikaci", Color.rgb(42, 106, 72));
-        update.setOnClickListener(v -> new AppUpdater(this).checkAndInstall());
-        Button newProfile = bigButton("👤   Nový profil", Color.rgb(54, 123, 245));
+        Button add = bigButton(L.t("➕   Přidat nové video", "➕   Add a new video"), Color.rgb(230, 33, 23));
+        add.setOnClickListener(v -> askVideoLink());
+        Button newProfile = bigButton(L.t("👤   Nový profil", "👤   New profile"), Color.rgb(54, 123, 245));
         newProfile.setOnClickListener(v -> askNewProfile());
-        for (Button button : new Button[]{add, update, newProfile}) {
+        for (Button button : new Button[]{add, newProfile}) {
             LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(-1, dp(86));
             size.setMargins(dp(60), dp(10), dp(60), dp(10));
             content.addView(button, size);
         }
         LinearLayout small = new LinearLayout(this);
         small.setGravity(Gravity.CENTER);
-        Button limits = button("⏱  Časové limity", NAVY);
+        Button limits = button(L.t("⏱  Časové limity", "⏱  Time limits"), NAVY);
         limits.setOnClickListener(v -> chooseLimits());
-        Button pin = button("🔒  Změnit PIN", NAVY);
+        Button pin = button(L.t("🔒  Změnit PIN", "🔒  Change PIN"), NAVY);
         pin.setOnClickListener(v -> changePin());
         LinearLayout.LayoutParams limitsSize = new LinearLayout.LayoutParams(dp(260), dp(52));
         limitsSize.setMargins(0, 0, dp(16), 0);
@@ -846,11 +715,10 @@ public final class MainActivity extends Activity {
         LinearLayout.LayoutParams smallSize = new LinearLayout.LayoutParams(-1, -2);
         smallSize.setMargins(0, dp(14), 0, 0);
         content.addView(small, smallSize);
-        if (television) addPairing(content);
-        else addHouseholdSync(content);
+        addPairing(content);
         PhoneVideoServer server = LanService.server();
-        String pc = server != null && server.isOpen() ? "   •   Správa obsahu z PC: " + server.origin() + "/" : "";
-        TextView info = text("Verze " + installedVersion() + pc, 14, Color.GRAY);
+        String pc = server != null && server.isOpen() ? L.t("   •   Správa obsahu z PC: ", "   •   Manage from a PC: ") + server.origin() + "/" : "";
+        TextView info = text(L.t("Verze ", "Version ") + installedVersion() + pc, 14, Color.GRAY);
         info.setGravity(Gravity.CENTER);
         content.addView(space(18));
         content.addView(info, wide());
@@ -858,125 +726,43 @@ public final class MainActivity extends Activity {
         add.requestFocus();
     }
 
-    /** Tablet or phone: pairing with the TV that shares its profiles and videos with this device. */
-    private void addHouseholdSync(LinearLayout content) {
-        boolean paired = LibrarySync.paired(this);
-        Button link = button(paired ? "📺  Propojeno s TV" : "📺  Propojit s TV", NAVY);
-        link.setOnClickListener(v -> { if (LibrarySync.paired(this)) householdOptions(); else findTvForSync(); });
-        LinearLayout.LayoutParams linkSize = new LinearLayout.LayoutParams(dp(300), dp(52));
-        linkSize.gravity = Gravity.CENTER_HORIZONTAL;
-        linkSize.setMargins(0, dp(10), 0, 0);
-        content.addView(link, linkSize);
-        String status;
-        if (!paired) status = "Propojený tablet a TV mají společné profily a videa.";
-        else switch (LibrarySync.state()) {
-            case CODE_REJECTED: status = "TV nepřijala kód. Propoj znovu s novým kódem z TV."; break;
-            case TV_UNREACHABLE: status = "TV teď není dostupná. Sladí se, až budeš doma na Wi-Fi."; break;
-            default:
-                long last = store.lastSync();
-                status = last == 0 ? "Slaďuji s TV…" : "Sladěno s TV v " + new java.text.SimpleDateFormat("H:mm",
-                        java.util.Locale.ROOT).format(new java.util.Date(last));
-        }
-        TextView note = text(status, 14, Color.GRAY);
-        note.setGravity(Gravity.CENTER);
-        content.addView(note, wide());
-    }
-
-    private void householdOptions() {
-        new AlertDialog.Builder(this).setTitle("Propojení s TV")
-                .setItems(new String[]{"Sladit teď", "Propojit znovu (nový kód nebo jiná TV)", "Zrušit propojení"}, (dialog, which) -> {
-                    if (which == 0) { LibrarySync.request(this); Toast.makeText(this, "Slaďuji s TV…", Toast.LENGTH_SHORT).show(); }
-                    else if (which == 1) findTvForSync();
-                    else new AlertDialog.Builder(this).setTitle("Zrušit propojení s TV?")
-                            .setMessage("Profily a videa zůstanou v tomto zařízení, jen se přestanou slaďovat s TV.")
-                            .setPositiveButton("Zrušit propojení", (d, w) -> { LibrarySync.unpair(this); showParentArea(); })
-                            .setNegativeButton("Ponechat", null).show();
-                }).setNegativeButton("Zavřít", null).show();
-    }
-
-    private void findTvForSync() {
-        Toast.makeText(this, "Hledám TV v domácí síti…", Toast.LENGTH_SHORT).show();
-        new cz.petr.bezpecnevideo.share.TvFinder(this).find(found -> {
-            if (isFinishing()) return;
-            if (found.isEmpty()) { askTvAddress(); return; }
-            if (found.size() == 1) { askSyncCode(found.get(0).origin, found.get(0).name); return; }
-            String[] names = new String[found.size()];
-            for (int i = 0; i < names.length; i++) names[i] = found.get(i).name;
-            new AlertDialog.Builder(this).setTitle("Se kterou TV propojit?")
-                    .setItems(names, (dialog, which) -> askSyncCode(found.get(which).origin, found.get(which).name))
-                    .setNegativeButton("Zrušit", null).show();
-        });
-    }
-
-    private void askTvAddress() {
-        EditText address = input("Adresa TV, např. 192.168.1.20:32796");
-        new AlertDialog.Builder(this).setTitle("TV jsem nenašel")
-                .setMessage("Zkontroluj, že je tablet na stejné Wi-Fi jako TV a že Bezpečné video na TV běží. "
-                        + "Adresu najdeš na TV ve Správci dole.")
-                .setView(address)
-                .setPositiveButton("Pokračovat", (dialog, which) -> {
-                    String origin = cz.petr.bezpecnevideo.share.Tv.normaliseAddress(address.getText().toString());
-                    if (origin == null) Toast.makeText(this, "Adresa není platná.", Toast.LENGTH_LONG).show();
-                    else askSyncCode(origin, "TV");
+    /** Vložení odkazu přímo v aplikaci (tablet, telefon, TV s klávesnicí); schránka se předvyplní. */
+    private void askVideoLink() {
+        EditText link = input(L.t("Odkaz na video z YouTube", "YouTube video link"));
+        link.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        try {
+            android.content.ClipboardManager clipboard = (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+            if (clipboard != null && clipboard.hasPrimaryClip() && clipboard.getPrimaryClip().getItemCount() > 0) {
+                CharSequence copied = clipboard.getPrimaryClip().getItemAt(0).getText();
+                if (copied != null && VideoStore.findVideoId(copied.toString()) != null) link.setText(copied);
+            }
+        } catch (Exception ignored) { } // schránka je jen pohodlí navíc
+        String tip = television
+                ? L.t("Na YouTube zvolte u videa Sdílet → Kopírovat odkaz a vložte ho sem. Pohodlněji to jde z počítače nebo telefonu.",
+                      "On YouTube choose Share → Copy link for a video and paste it here. It is easier from a computer or phone.")
+                : L.t("Na YouTube zvolte u videa Sdílet → Kopírovat odkaz a vložte ho sem.\nJeště rychlejší: v aplikaci YouTube Sdílet → Bezpečné video.",
+                      "On YouTube choose Share → Copy link for a video and paste it here.\nEven quicker: in the YouTube app choose Share → Safe Video.");
+        new AlertDialog.Builder(this).setTitle(L.t("Přidat nové video", "Add a new video")).setMessage(tip).setView(link)
+                .setPositiveButton(L.t("Další", "Next"), (dialog, which) -> {
+                    String id = VideoStore.findVideoId(link.getText().toString().trim());
+                    if (id == null) Toast.makeText(this, L.t("Tohle není odkaz na video z YouTube.", "This is not a link to a YouTube video."), Toast.LENGTH_LONG).show();
+                    else addVideoTo(id, null);
                 })
-                .setNegativeButton("Zrušit", null).show();
+                .setNeutralButton(L.t("Z počítače / telefonu", "From a computer / phone"), (dialog, which) -> explainAdding())
+                .setNegativeButton(L.t("Zrušit", "Cancel"), null).show();
     }
 
-    private void askSyncCode(String origin, String name) {
-        EditText code = input("Kód z TV (Správce, dole)");
-        code.setInputType(InputType.TYPE_CLASS_NUMBER);
-        new AlertDialog.Builder(this).setTitle("Propojit s „" + name + "“")
-                .setMessage("Zadej kód z TV: Správce, dole „Kód pro telefon a PC“.")
-                .setView(code)
-                .setPositiveButton("Propojit", (dialog, which) -> {
-                    String typed = code.getText().toString().replace(" ", "");
-                    channelExecutor.execute(() -> {
-                        String message;
-                        boolean ok = false;
-                        try {
-                            ok = LibrarySync.test(origin, typed);
-                            message = ok ? "✓ Propojeno s TV. Profily a videa se teď slaďují." : "Kód nesouhlasí. Zkus to znovu.";
-                        } catch (Exception error) {
-                            message = "TV neodpovídá. Je zapnutá a na stejné Wi-Fi?";
-                        }
-                        boolean paired = ok;
-                        String shown = message;
-                        runOnUiThread(() -> {
-                            if (isFinishing()) return;
-                            if (paired) LibrarySync.pair(this, origin, typed);
-                            Toast.makeText(this, shown, Toast.LENGTH_LONG).show();
-                            if (!onProfilePicker && activeProfile == null) showParentArea();
-                        });
-                    });
-                })
-                .setNegativeButton("Zrušit", null).show();
-    }
-
-    /** After the TV's state arrived (or a paired device changed the TV): show the current profiles and videos. */
-    private void refreshAfterSync() {
-        if (store == null || isFinishing()) return;
-        if (activeProfile != null && store.profile(activeProfile) == null) {
-            if (webView != null) closePlayer();
-            showProfilePicker();
-            return;
-        }
-        if (onProfilePicker) showProfilePicker();
-        else if (activeProfile != null && currentGallery != null && root.getChildAt(0) == currentGallery) showLibrary();
-    }
-
-    /** Tablet or phone: videos are added from the YouTube app on this device. */
-    private void explainSharing() {
-        new AlertDialog.Builder(this).setTitle("Přidat nové video")
-                .setMessage("1. Otevři aplikaci YouTube.\n2. U videa nebo kanálu klepni na Sdílet.\n"
-                        + "3. Vyber Bezpečné video a profil.\n\nVideo se hned objeví v tom profilu.")
-                .setPositiveButton("Otevřít YouTube", (dialog, which) -> {
-                    android.content.Intent youtube = getPackageManager().getLaunchIntentForPackage("com.google.android.youtube");
-                    if (youtube == null) youtube = new android.content.Intent(android.content.Intent.ACTION_VIEW,
-                            android.net.Uri.parse("https://m.youtube.com/"));
-                    try { startActivity(youtube); }
-                    catch (Exception error) { Toast.makeText(this, "YouTube se nepodařilo otevřít.", Toast.LENGTH_LONG).show(); }
-                })
-                .setNegativeButton("Zavřít", null).show();
+    /** Videa se přidávají odkazem ze stránky v počítači nebo telefonu na stejné Wi-Fi. */
+    private void explainAdding() {
+        PhoneVideoServer server = LanService.server();
+        String address = server != null && server.isOpen() ? server.origin() + "/" : L.t("(adresa se ukáže, až bude TV připojená k Wi-Fi)", "(the address appears once this device is on the home network)");
+        new AlertDialog.Builder(this).setTitle(L.t("Přidat nové video", "Add a new video"))
+                .setMessage(L.t("1. V počítači nebo telefonu na stejné Wi-Fi otevřete adresu\n      ", "1. On a computer or phone on the same Wi-Fi, open\n      ") + address
+                        + L.t("\n   nebo naskenujte QR kód ve Správci.\n", "\n   or scan the QR code in the Parent area.\n")
+                        + L.t("2. Zadejte kód pro telefon a PC (je ve Správci dole).\n", "2. Enter the code for phone and PC (at the bottom of the Parent area).\n")
+                        + L.t("3. Na YouTube u videa zvolte Sdílet → Kopírovat odkaz a vložte ho na stránku.\n", "3. On YouTube, choose Share → Copy link for a video and paste it on the page.\n")
+                        + L.t("4. Vyberte profil. Video se hned objeví na TV.", "4. Choose a profile. The video appears here right away."))
+                .setPositiveButton(L.t("Rozumím", "Got it"), null).show();
     }
 
     /** TV only: pairing code and QR for phones and the PC page, behind the parent PIN. */
@@ -984,16 +770,16 @@ public final class MainActivity extends Activity {
         String code = store.pairingCode();
         LinearLayout pairing = new LinearLayout(this);
         pairing.setGravity(Gravity.CENTER);
-        TextView codeText = title("Kód pro telefon a PC:  " + code.substring(0, 3) + " " + code.substring(3), 20);
-        Button newCode = button("Nový kód", NAVY);
-        newCode.setOnClickListener(v -> new AlertDialog.Builder(this).setTitle("Vytvořit nový kód?")
-                .setMessage("Telefony, zkratky v iPhonu a prohlížeče s dosavadním kódem přestanou fungovat, dokud nezadáte nový kód.")
-                .setPositiveButton("Nový kód", (dialog, which) -> {
+        TextView codeText = title(L.t("Kód pro telefon a PC:  ", "Code for phone and PC:  ") + code.substring(0, 3) + " " + code.substring(3), 20);
+        Button newCode = button(L.t("Nový kód", "New code"), NAVY);
+        newCode.setOnClickListener(v -> new AlertDialog.Builder(this).setTitle(L.t("Vytvořit nový kód?", "Create a new code?"))
+                .setMessage(L.t("Telefony, zkratky v iPhonu a prohlížeče s dosavadním kódem přestanou fungovat, dokud nezadáte nový kód.", "Phones, iPhone shortcuts and browsers with the current code stop working until you enter the new code."))
+                .setPositiveButton(L.t("Nový kód", "New code"), (dialog, which) -> {
                     store.newPairingCode();
                     PhoneVideoServer running = LanService.server();
                     if (running != null) running.rotateToken();
                     showParentArea();
-                }).setNegativeButton("Zrušit", null).show());
+                }).setNegativeButton(L.t("Zrušit", "Cancel"), null).show());
         pairing.addView(codeText, new LinearLayout.LayoutParams(-2, -2));
         LinearLayout.LayoutParams newCodeSize = new LinearLayout.LayoutParams(dp(150), dp(48));
         newCodeSize.setMargins(dp(18), 0, 0, 0);
@@ -1008,9 +794,9 @@ public final class MainActivity extends Activity {
                 qrRow.setGravity(Gravity.CENTER);
                 ImageView qr = new ImageView(this);
                 qr.setImageBitmap(PhonePairing.qr(lan.origin() + "/sdilet#kod=" + code));
-                qr.setContentDescription("QR kód pro spárování iPhonu s televizí");
+                qr.setContentDescription(L.t("QR kód pro spárování iPhonu s televizí", "QR code to pair a phone"));
                 qrRow.addView(qr, new LinearLayout.LayoutParams(dp(200), dp(200)));
-                TextView qrHelp = text("Telefon (iPhone i Android): naskenuj QR kód.\nSpáruje se s TV a ukáže,\njak posílat videa ze Sdílet.", 16, Color.LTGRAY);
+                TextView qrHelp = text(L.t("Telefon (iPhone i Android): naskenuj QR kód.\nSpáruje se s TV a ukáže,\njak posílat videa ze Sdílet.", "Phone (iPhone or Android): scan the QR code.\nIt pairs with this device and shows\nhow to send videos."), 16, Color.LTGRAY);
                 qrHelp.setPadding(dp(24), 0, 0, 0);
                 qrRow.addView(qrHelp, new LinearLayout.LayoutParams(-2, -2));
                 content.addView(qrRow, wide());
@@ -1034,13 +820,13 @@ public final class MainActivity extends Activity {
         screen.setGravity(Gravity.CENTER);
         TextView moon = text("🌙", 64, Color.WHITE);
         moon.setGravity(Gravity.CENTER);
-        TextView heading = title("Pro dnešek je to všechno", 30);
+        TextView heading = title(L.t("Pro dnešek je to všechno", "That's all for today"), 30);
         heading.setGravity(Gravity.CENTER);
-        TextView message = text((meta == null ? "" : meta.name + ", ") + "dnešní čas na videa vypršel. Zítra zase!", 20, Color.LTGRAY);
+        TextView message = text((meta == null ? "" : meta.name + ", ") + L.t("dnešní čas na videa vypršel. Zítra zase!", "today's video time is up. See you tomorrow!"), 20, Color.LTGRAY);
         message.setGravity(Gravity.CENTER);
-        Button back = bigButton("Zpět na profily", NAVY);
+        Button back = bigButton(L.t("Zpět na profily", "Back to profiles"), NAVY);
         back.setOnClickListener(v -> showProfilePicker());
-        Button more = button("Rodič: přidat čas", Color.rgb(70, 74, 86));
+        Button more = button(L.t("Rodič: přidat čas", "Parent: add time"), Color.rgb(70, 74, 86));
         more.setOnClickListener(v -> requestPin(() -> allowMoreTime(profile)));
         screen.addView(moon, wide());
         screen.addView(heading, wide());
@@ -1055,18 +841,18 @@ public final class MainActivity extends Activity {
 
     private void allowMoreTime(String profile) {
         int[] minutes = {15, 30, 60};
-        new AlertDialog.Builder(this).setTitle("Přidat čas jen pro dnešek")
-                .setItems(new String[]{"+ 15 minut", "+ 30 minut", "+ 1 hodina"}, (dialog, which) -> {
+        new AlertDialog.Builder(this).setTitle(L.t("Přidat čas jen pro dnešek", "Add time for today only"))
+                .setItems(new String[]{L.t("+ 15 minut", "+ 15 minutes"), L.t("+ 30 minut", "+ 30 minutes"), L.t("+ 1 hodina", "+ 1 hour")}, (dialog, which) -> {
                     screenTime.allowMore(profile, minutes[which]);
                     activeProfile = profile;
                     activeChannelFilter = null;
                     showLibrary();
-                }).setNegativeButton("Zrušit", null).show();
+                }).setNegativeButton(L.t("Zrušit", "Cancel"), null).show();
     }
 
     private static String limitLabel(int minutes) {
-        if (minutes <= 0) return "bez limitu";
-        return minutes % 60 == 0 ? (minutes / 60) + " h denně" : minutes + " min denně";
+        if (minutes <= 0) return L.t("bez limitu", "no limit");
+        return minutes % 60 == 0 ? (minutes / 60) + L.t(" h denně", " h a day") : minutes + L.t(" min denně", " min a day");
     }
 
     /** Správce: daily limit for each profile. */
@@ -1075,9 +861,9 @@ public final class MainActivity extends Activity {
         String[] labels = new String[profiles.size()];
         for (int i = 0; i < labels.length; i++)
             labels[i] = profiles.get(i).emoji + "   " + profiles.get(i).name + "  –  " + limitLabel(store.dailyLimit(profiles.get(i).id));
-        new AlertDialog.Builder(this).setTitle("Časové limity")
+        new AlertDialog.Builder(this).setTitle(L.t("Časové limity", "Time limits"))
                 .setItems(labels, (dialog, which) -> chooseLimit(profiles.get(which)))
-                .setNegativeButton("Hotovo", null).show();
+                .setNegativeButton(L.t("Hotovo", "Done"), null).show();
     }
 
     private void chooseLimit(VideoStore.Profile profile) {
@@ -1085,40 +871,40 @@ public final class MainActivity extends Activity {
         String[] labels = new String[options.length];
         int current = store.dailyLimit(profile.id), checked = -1;
         for (int i = 0; i < options.length; i++) {
-            labels[i] = options[i] == 0 ? "Bez limitu" : limitLabel(options[i]);
+            labels[i] = options[i] == 0 ? L.t("Bez limitu", "No limit") : limitLabel(options[i]);
             if (options[i] == current) checked = i;
         }
-        new AlertDialog.Builder(this).setTitle("Denní limit – " + profile.name)
+        new AlertDialog.Builder(this).setTitle(L.t("Denní limit – ", "Daily limit – ") + profile.name)
                 .setSingleChoiceItems(labels, checked, (dialog, which) -> {
                     store.setDailyLimit(profile.id, options[which]);
                     dialog.dismiss();
                     chooseLimits();
-                }).setNegativeButton("Zrušit", null).show();
+                }).setNegativeButton(L.t("Zrušit", "Cancel"), null).show();
     }
 
     /** New parent PIN, typed twice. The parent area is already unlocked by the current PIN. */
     private void changePin() {
-        EditText first = input("Nový PIN (4–8 číslic)");
+        EditText first = input(L.t("Nový PIN (4–8 číslic)", "New PIN (4–8 digits)"));
         first.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD);
-        new AlertDialog.Builder(this).setTitle("Změnit rodičovský PIN").setView(first)
-                .setPositiveButton("Další", (dialog, which) -> {
+        new AlertDialog.Builder(this).setTitle(L.t("Změnit rodičovský PIN", "Change parent PIN")).setView(first)
+                .setPositiveButton(L.t("Další", "Next"), (dialog, which) -> {
                     String value = first.getText().toString();
                     if (!value.matches("[0-9]{4,8}")) {
-                        Toast.makeText(this, "PIN musí mít 4 až 8 číslic.", Toast.LENGTH_LONG).show();
+                        Toast.makeText(this, L.t("PIN musí mít 4 až 8 číslic.", "The PIN must have 4 to 8 digits."), Toast.LENGTH_LONG).show();
                         return;
                     }
-                    EditText again = input("Zopakujte nový PIN");
+                    EditText again = input(L.t("Zopakujte nový PIN", "Repeat the new PIN"));
                     again.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD);
-                    new AlertDialog.Builder(this).setTitle("Potvrdit nový PIN").setView(again)
-                            .setPositiveButton("Uložit", (d, w) -> {
+                    new AlertDialog.Builder(this).setTitle(L.t("Potvrdit nový PIN", "Confirm new PIN")).setView(again)
+                            .setPositiveButton(L.t("Uložit", "Save"), (d, w) -> {
                                 if (!value.equals(again.getText().toString())) {
-                                    Toast.makeText(this, "PINy se neshodují, PIN zůstal beze změny.", Toast.LENGTH_LONG).show();
+                                    Toast.makeText(this, L.t("PINy se neshodují, PIN zůstal beze změny.", "The PINs do not match, the PIN was not changed."), Toast.LENGTH_LONG).show();
                                     return;
                                 }
                                 store.setPin(value);
-                                Toast.makeText(this, "PIN byl změněn.", Toast.LENGTH_LONG).show();
-                            }).setNegativeButton("Zrušit", null).show();
-                }).setNegativeButton("Zrušit", null).show();
+                                Toast.makeText(this, L.t("PIN byl změněn.", "The PIN has been changed."), Toast.LENGTH_LONG).show();
+                            }).setNegativeButton(L.t("Zrušit", "Cancel"), null).show();
+                }).setNegativeButton(L.t("Zrušit", "Cancel"), null).show();
     }
 
     private Button bigButton(String label, int color) {
@@ -1129,31 +915,31 @@ public final class MainActivity extends Activity {
     }
 
     private void askNewProfile() {
-        EditText name = input("Jméno (např. Anička)");
+        EditText name = input(L.t("Jméno (např. Anička)", "Name (e.g. Anna)"));
         name.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(30)});
-        new AlertDialog.Builder(this).setTitle("Nový profil").setView(name)
-                .setPositiveButton("Další", (dialog, which) -> {
+        new AlertDialog.Builder(this).setTitle(L.t("Nový profil", "New profile")).setView(name)
+                .setPositiveButton(L.t("Další", "Next"), (dialog, which) -> {
                     String value = name.getText().toString().trim();
-                    if (value.isEmpty()) { Toast.makeText(this, "Zadejte jméno profilu", Toast.LENGTH_LONG).show(); return; }
+                    if (value.isEmpty()) { Toast.makeText(this, L.t("Zadejte jméno profilu", "Enter a profile name"), Toast.LENGTH_LONG).show(); return; }
                     for (VideoStore.Profile existing : store.profiles())
                         if (existing.name.equalsIgnoreCase(value)) {
-                            Toast.makeText(this, "Profil „" + existing.name + "“ už existuje", Toast.LENGTH_LONG).show();
+                            Toast.makeText(this, L.t("Profil „", "Profile “") + existing.name + L.t("“ už existuje", "” already exists"), Toast.LENGTH_LONG).show();
                             return;
                         }
                     askProfileEmoji(value);
-                }).setNegativeButton("Zrušit", null).show();
+                }).setNegativeButton(L.t("Zrušit", "Cancel"), null).show();
     }
 
     private void askProfileEmoji(String name) {
         String[] labels = new String[VideoStore.PROFILE_EMOJI.length];
         for (int i = 0; i < labels.length; i++) labels[i] = VideoStore.PROFILE_EMOJI[i] + "   " + name;
-        new AlertDialog.Builder(this).setTitle("Vyberte obrázek profilu")
+        new AlertDialog.Builder(this).setTitle(L.t("Vyberte obrázek profilu", "Choose a profile picture"))
                 .setItems(labels, (dialog, which) -> {
                     String id = store.addProfile(name, VideoStore.PROFILE_EMOJI[which]);
-                    if (id == null) { Toast.makeText(this, "Profil se nepodařilo vytvořit", Toast.LENGTH_LONG).show(); return; }
-                    Toast.makeText(this, "Profil „" + name + "“ je vytvořený. Teď mu přidejte videa.", Toast.LENGTH_LONG).show();
+                    if (id == null) { Toast.makeText(this, L.t("Profil se nepodařilo vytvořit", "The profile could not be created"), Toast.LENGTH_LONG).show(); return; }
+                    Toast.makeText(this, L.t("Profil „", "Profile “") + name + L.t("“ je vytvořený. Teď mu přidejte videa.", "” is ready. Now add videos to it."), Toast.LENGTH_LONG).show();
                     showParentArea();
-                }).setNegativeButton("Zrušit", null).show();
+                }).setNegativeButton(L.t("Zrušit", "Cancel"), null).show();
     }
 
     /** Lets the parent pick one profile; profiles that already have the item are marked. */
@@ -1162,199 +948,16 @@ public final class MainActivity extends Activity {
         List<VideoStore.Profile> profiles = store.profiles();
         String[] labels = new String[profiles.size()];
         for (int i = 0; i < labels.length; i++) labels[i] = profiles.get(i).emoji + "   " + profiles.get(i).name
-                + (already.test(profiles.get(i).id) ? "   ✓ už má" : "");
+                + (already.test(profiles.get(i).id) ? L.t("   ✓ už má", "   ✓ already added") : "");
         new AlertDialog.Builder(this).setTitle(title)
                 .setItems(labels, (dialog, which) -> chosen.accept(profiles.get(which).id))
-                .setNegativeButton("Zrušit", null)
+                .setNegativeButton(L.t("Zrušit", "Cancel"), null)
                 .show();
     }
 
     private String installedVersion() {
         try { return getPackageManager().getPackageInfo(getPackageName(), 0).versionName; }
         catch (Exception ignored) { return "?"; }
-    }
-
-    /** Channels allowed directly in code (not removable from the parent page). Keep in sync with showLibrary(). */
-    static String[][] builtInChannels(String profile) {
-        if (VideoStore.MATYSEK.equals(profile)) return new String[][]{
-                {SLIVKI_CHANNEL, "Toto je Slivki"},
-                {CRUNCHLABS_CHANNEL, "CrunchLabs – český dabing"},
-                {EVERY_BRICK_CHANNEL, "Every Brick"}};
-        if (VideoStore.FILIPEK.equals(profile)) return new String[][]{
-                {PAW_PATROL_CZECH_CHANNEL, "Tlapková patrola – česky"},
-                {KIDIBLI_CHANNEL, "Kidibli"}};
-        return new String[0][];
-    }
-
-    private void askSearchText() {
-        if (store.apiKey().isEmpty()) { askApiKey(this::askSearchText); return; }
-        EditText query = input("Co chcete na YouTube najít?");
-        query.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
-        AlertDialog dialog = new AlertDialog.Builder(this)
-                .setTitle("Přidat nové video – hledat na YouTube")
-                .setView(query)
-                .setPositiveButton("Vyhledat", (d, which) -> showSearchResults(query.getText().toString()))
-                .setNegativeButton("Zrušit", null)
-                .create();
-        query.setOnEditorActionListener((v, action, event) -> {
-            dialog.dismiss();
-            showSearchResults(query.getText().toString());
-            return true;
-        });
-        dialog.show();
-    }
-
-    /**
-     * Search results in the same tile gallery the children use. OK plays a preview,
-     * holding OK offers "Přidat do profilu" and "Povolit celý kanál".
-     */
-    private void showSearchResults(String text) {
-        String query = text == null ? "" : text.trim();
-        if (query.isEmpty()) return;
-        adminSearch = true;
-        currentGallery = null;
-        long generation = ++searchGeneration;
-        LinearLayout top = new LinearLayout(this);
-        top.setOrientation(LinearLayout.VERTICAL);
-        LinearLayout bar = new LinearLayout(this);
-        bar.setGravity(Gravity.CENTER_VERTICAL);
-        TextView label = title("🔎  " + query, 22);
-        label.setSingleLine(true);
-        label.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        Button again = button("Hledat jinak", NAVY);
-        again.setOnClickListener(v -> askSearchText());
-        Button done = button("Hotovo", NAVY);
-        done.setOnClickListener(v -> showParentArea());
-        bar.addView(label, new LinearLayout.LayoutParams(0, dp(58), 1));
-        LinearLayout.LayoutParams againSize = new LinearLayout.LayoutParams(dp(160), dp(48));
-        againSize.setMargins(0, 0, dp(10), 0);
-        bar.addView(again, againSize);
-        bar.addView(done, new LinearLayout.LayoutParams(dp(110), dp(48)));
-        top.addView(bar, new LinearLayout.LayoutParams(-1, -2));
-        top.addView(text("OK = přehrát ukázku   •   podržet OK = přidat do profilu", 15, Color.LTGRAY));
-        LinearLayout footer = new LinearLayout(this);
-        footer.setOrientation(LinearLayout.VERTICAL);
-        VideoGallery grid = new VideoGallery(this, top, footer, this::previewSearchVideo, this::searchVideoOptions);
-        grid.listTitle("Výsledky z YouTube");
-        TextView status = text("Hledám na YouTube…", 17, Color.LTGRAY);
-        status.setPadding(0, dp(24), 0, dp(24));
-        footer.addView(status, wide());
-        Button more = button("Načíst další výsledky", NAVY);
-        more.setVisibility(View.GONE);
-        footer.addView(more, wide());
-        render(grid);
-        channelExecutor.execute(() -> {
-            try {
-                YouTubeSearch search = new YouTubeSearch(store.apiKey(), query);
-                YouTubeSearch.Page first = search.first();
-                runOnUiThread(() -> showSearchPage(generation, grid, search, first, status, more, true));
-            } catch (Exception error) {
-                runOnUiThread(() -> {
-                    if (generation != searchGeneration || isDestroyed()) return;
-                    status.setText(OfficialYouTube.explain(error));
-                    if (OfficialYouTube.keyProblem(error)) {
-                        more.setText("Zadat YouTube API klíč");
-                        more.setVisibility(View.VISIBLE);
-                        more.setOnClickListener(v -> askApiKey(() -> showSearchResults(query)));
-                        more.requestFocus();
-                    }
-                });
-            }
-        });
-    }
-
-    private void showSearchPage(long generation, VideoGallery grid, YouTubeSearch search, YouTubeSearch.Page page,
-                                TextView status, Button more, boolean first) {
-        if (generation != searchGeneration || isDestroyed()) return;
-        grid.addVideos(page.videos, 0);
-        status.setVisibility(page.videos.isEmpty() && first ? View.VISIBLE : View.GONE);
-        if (page.videos.isEmpty() && first) status.setText("Nic nenalezeno. Zkuste jiná slova.");
-        if (!page.videos.isEmpty()) grid.focusVideo(page.videos.get(0).id);
-        more.setVisibility(page.hasMore() ? View.VISIBLE : View.GONE);
-        more.setEnabled(true);
-        more.setText("Načíst další výsledky");
-        more.setOnClickListener(v -> {
-            more.setEnabled(false);
-            more.setText("Načítám…");
-            channelExecutor.execute(() -> {
-                try {
-                    YouTubeSearch.Page next = search.more(page);
-                    runOnUiThread(() -> showSearchPage(generation, grid, search, next, status, more, false));
-                } catch (Exception error) {
-                    runOnUiThread(() -> {
-                        if (generation != searchGeneration) return;
-                        more.setEnabled(true);
-                        more.setText("Zkusit znovu načíst další");
-                    });
-                }
-            });
-        });
-    }
-
-    /** Search uses the official YouTube Data API, which needs the parent's own free API key. */
-    private void askApiKey(Runnable then) {
-        EditText key = input("YouTube Data API klíč");
-        key.setText(store.apiKey());
-        new AlertDialog.Builder(this).setTitle("YouTube API klíč")
-                .setMessage("Vyhledávání používá oficiální YouTube Data API. V Google Cloud Console založte projekt, "
-                        + "zapněte „YouTube Data API v3“ a vytvořte API klíč (zdarma, asi 100 hledání denně). "
-                        + "Klíč se uloží jen do této TV.")
-                .setView(key)
-                .setPositiveButton("Uložit", (dialog, which) -> {
-                    String value = key.getText().toString().trim();
-                    if (value.isEmpty()) return;
-                    store.setApiKey(value);
-                    catalog.clear();
-                    then.run();
-                }).setNegativeButton("Zrušit", null).show();
-    }
-
-    private void previewSearchVideo(VideoStore.Video video) {
-        if (adminSearch) play(video, false);
-    }
-
-    private void searchVideoOptions(VideoStore.Video video) {
-        String[] parts = video.title.split("  •  ", 2);
-        String name = parts[0];
-        String channelName = parts.length > 1 ? parts[1] : "";
-        boolean channel = video.channelId != null && video.channelId.matches("UC[A-Za-z0-9_-]{22}");
-        List<String> items = new ArrayList<>();
-        items.add("➕   Přidat do profilu");
-        if (channel) items.add("📺   Povolit celý kanál „" + (channelName.isEmpty() ? "autora" : channelName) + "“");
-        items.add("▶   Přehrát ukázku");
-        new AlertDialog.Builder(this).setTitle(name)
-                .setItems(items.toArray(new String[0]), (dialog, which) -> {
-                    if (which == 0) chooseProfile("Do jakého profilu přidat „" + name + "“?",
-                            profile -> containsVideo(profile, video.id),
-                            profile -> saveSearchResult(profile, video.id, name));
-                    else if (channel && which == 1) chooseProfile("Komu povolit celý kanál „" + channelName + "“? (i budoucí videa)",
-                            profile -> containsChannel(profile, video.channelId),
-                            profile -> saveChannel(profile, video.channelId, channelName));
-                    else play(video, false);
-                }).show();
-    }
-
-    private boolean containsVideo(String profile, String id) {
-        for (VideoStore.Video video : store.videos(profile)) if (video.id.equals(id)) return true;
-        return false;
-    }
-
-    private boolean containsChannel(String profile, String id) {
-        if (builtIn(profile, id)) return true;
-        for (VideoStore.Channel channel : store.channels(profile)) if (channel.id.equals(id)) return true;
-        return false;
-    }
-
-    private void saveSearchResult(String profile, String videoId, String title) {
-        boolean saved = store.addVideo(profile, videoId, title);
-        Toast.makeText(this, saved ? "Video bylo přidáno " + profileDative(profile) : "Video se nepodařilo přidat",
-                Toast.LENGTH_SHORT).show();
-    }
-
-    private void saveChannel(String profile, String channelId, String title) {
-        boolean saved = store.addChannel(profile, channelId, title.isEmpty() ? "Povolený kanál" : title);
-        Toast.makeText(this, saved ? "Celý kanál byl povolen " + profileDative(profile) : "Tento kanál nelze povolit.",
-                Toast.LENGTH_SHORT).show();
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -1394,13 +997,14 @@ public final class MainActivity extends Activity {
     }
 
     private void requestPin(Runnable success) {
+        if (!store.hasPin()) { askFirstPin(); return; }
         EditText pin = input("PIN");
         pin.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD);
-        new AlertDialog.Builder(this).setTitle("Rodičovský PIN").setView(pin)
-                .setPositiveButton("Odemknout", (dialog, which) -> {
+        new AlertDialog.Builder(this).setTitle(L.t("Rodičovský PIN", "Parent PIN")).setView(pin)
+                .setPositiveButton(L.t("Odemknout", "Unlock"), (dialog, which) -> {
                     if (store.checkPin(pin.getText().toString())) success.run();
-                    else Toast.makeText(this, "Nesprávný PIN", Toast.LENGTH_LONG).show();
-                }).setNegativeButton("Zrušit", null).show();
+                    else Toast.makeText(this, L.t("Nesprávný PIN", "Wrong PIN"), Toast.LENGTH_LONG).show();
+                }).setNegativeButton(L.t("Zrušit", "Cancel"), null).show();
     }
 
     @Override public void onBackPressed() {

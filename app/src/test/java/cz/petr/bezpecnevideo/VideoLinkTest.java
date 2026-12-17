@@ -20,4 +20,12 @@ public class VideoLinkTest {
             assertNull(link, VideoStore.extractVideoId(link));
         }
     }
+
+    @org.junit.Test public void findsVideoInSharedText() {
+        assertEquals("16LuvR2CARA", VideoStore.findVideoId("https://youtu.be/16LuvR2CARA?si=abc"));
+        assertEquals("16LuvR2CARA", VideoStore.findVideoId("Podívej se na \"Písnička\" na YouTube\nhttps://www.youtube.com/watch?v=16LuvR2CARA"));
+        assertNull(VideoStore.findVideoId("https://example.com/watch?v=16LuvR2CARA"));
+        assertNull(VideoStore.findVideoId("ahoj jak se máš"));
+        assertNull(VideoStore.findVideoId(null));
+    }
 }

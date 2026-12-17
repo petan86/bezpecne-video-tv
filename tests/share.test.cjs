@@ -76,7 +76,6 @@ const tick = () => new Promise(resolve => setTimeout(resolve, 0));
     for (let i = 0; i < 5; i++) await tick();
     assert.equal(android.nodes.get('android').hidden, false, 'Android gets the app instructions');
     assert.equal(android.nodes.get('setup').hidden, true);
-    assert.equal(android.nodes.get('pairApp').href,
-        'bezpecnevideo://pair?tv=' + encodeURIComponent('http://192.168.68.108:32796') + '&code=759993');
+    assert.equal(android.nodes.get('pairApp').href, 'http://192.168.68.108:32796/');
     console.log('Share page tests passed: QR pairing (iPhone, Android), link parsing, remembered code, profile buttons, add, first pairing.');
 })().catch(error => { console.error(error); process.exitCode = 1; });

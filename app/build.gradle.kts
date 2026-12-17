@@ -1,20 +1,28 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
 }
 
-// Raise for every DEV build published as a GitHub pre-release (tag v<versionName>-dev.<devBuild>).
-val devBuild = 4
+// Google Play: upload key from keystore.properties (never committed), see GOOGLE_PLAY.md.
+val playKeys = Properties().apply {
+    val file = rootProject.file("keystore.properties")
+    if (file.exists()) file.inputStream().use { load(it) }
+}
 
 android {
     namespace = "cz.petr.bezpecnevideo"
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "cz.petr.bezpecnevideo"
+        // A separate app from the GitHub versions (cz.petr.bezpecnevideo, .dev): all can live on one TV.
+        applicationId = "cz.petr.bezpecnevideo.play"
         minSdk = 26
         targetSdk = 36
-        versionCode = 45
-        versionName = "0.5.0"
+        // Raise both for every upload to Google Play.
+        versionCode = 1
+        versionName = "1.0.0"
+        buildConfigField("int", "LAN_PORT", "32797")
     }
 
     buildFeatures {
@@ -22,24 +30,14 @@ android {
         resValues = true
     }
 
-    // "stable" is the app from main (same package as all earlier versions); "dev" is the develop
-    // build. They are separate apps, so both can be installed on one TV side by side.
-    flavorDimensions += "channel"
-    productFlavors {
-        create("stable") {
-            dimension = "channel"
-            resValue("string", "app_name", "Bezpečné video")
-            buildConfigField("String", "UPDATE_CHANNEL", "\"stable\"")
-            buildConfigField("int", "LAN_PORT", "32795")
-        }
-        create("dev") {
-            dimension = "channel"
-            applicationIdSuffix = ".dev"
-            versionNameSuffix = "-dev.$devBuild"
-            versionCode = 42 * 100 + devBuild
-            resValue("string", "app_name", "Bezpečné video DEV")
-            buildConfigField("String", "UPDATE_CHANNEL", "\"dev\"")
-            buildConfigField("int", "LAN_PORT", "32796")
+    signingConfigs {
+        create("play") {
+            if (playKeys.isNotEmpty()) {
+                storeFile = rootProject.file(playKeys.getProperty("storeFile"))
+                storePassword = playKeys.getProperty("storePassword")
+                keyAlias = playKeys.getProperty("keyAlias")
+                keyPassword = playKeys.getProperty("keyPassword")
+            }
         }
     }
 
@@ -47,6 +45,14 @@ android {
         release {
             isMinifyEnabled = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            if (playKeys.isNotEmpty()) signingConfig = signingConfigs.getByName("play")
+        }
+    }
+    // Tests check the Czech texts, whatever the language of the computer running them.
+    testOptions {
+        unitTests.all {
+            it.systemProperty("user.language", "cs")
+            it.systemProperty("user.country", "CZ")
         }
     }
     compileOptions {

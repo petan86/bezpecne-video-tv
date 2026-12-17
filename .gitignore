@@ -14,3 +14,8 @@ gradle-*-bin.zip
 # Systémové soubory
 .DS_Store
 Thumbs.db
+
+# Google Play upload key
+keystore.properties
+*.jks
+*.keystore

@@ -176,7 +176,7 @@ final class PhoneVideoServer implements AutoCloseable {
         try (Socket client = socket) {
             try {
                 Request request = Request.read(client.getInputStream());
-                if (!isOpen()) { respond(client, 410, "application/json", error("Přístup skončil. Otevřete nový QR kód na TV.")); return; }
+                if (!isOpen()) { respond(client, 410, "application/json", error(L.t("Přístup skončil. Otevřete nový QR kód na TV.", "Access has ended. Open the new QR code in the app."))); return; }
                 if (!host.equals(request.headers.get("host"))) { respond(client, 403, "text/plain", "Forbidden"); return; }
                 if (request.path.startsWith("/api/share/")) { handleShare(client, request); return; }
                 if (request.path.startsWith("/api/sync/")) { handleSync(client, request); return; }
@@ -198,50 +198,50 @@ final class PhoneVideoServer implements AutoCloseable {
                 String authorization = request.headers.getOrDefault("authorization", "");
                 if (!origin().equals(request.headers.get("origin")) || !MessageDigest.isEqual(
                         ("Bearer " + token).getBytes(StandardCharsets.UTF_8), authorization.getBytes(StandardCharsets.UTF_8))) {
-                    respond(client, 403, "application/json", error("Přístup není platný. Naskenujte aktuální QR kód na TV.")); return;
+                    respond(client, 403, "application/json", error(L.t("Přístup není platný. Naskenujte aktuální QR kód na TV.", "Access is not valid. Scan the current QR code in the app."))); return;
                 }
                 if (!"application/json".equals(request.headers.getOrDefault("content-type", "").split(";", 2)[0].trim())) {
-                    respond(client, 415, "application/json", error("Neplatný formát požadavku.")); return;
+                    respond(client, 415, "application/json", error(L.t("Neplatný formát požadavku.", "Invalid request format."))); return;
                 }
                 JSONObject data = new JSONObject(request.body);
                 if ("/api/list".equals(request.path)) {
-                    if (administration == null) { respond(client, 404, "application/json", error("Správa není dostupná.")); return; }
+                    if (administration == null) { respond(client, 404, "application/json", error(L.t("Správa není dostupná.", "Management is not available."))); return; }
                     respond(client, 200, "application/json", administration.list().toString());
                 } else if ("/api/remove".equals(request.path)) {
-                    if (administration == null) { respond(client, 404, "application/json", error("Správa není dostupná.")); return; }
+                    if (administration == null) { respond(client, 404, "application/json", error(L.t("Správa není dostupná.", "Management is not available."))); return; }
                     String profile = data.optString("profile"), type = data.optString("type"), id = data.optString("id");
                     boolean validProfile = validProfile(profile);
                     boolean validId = ("video".equals(type) && id.matches("[A-Za-z0-9_-]{11}"))
                             || ("channel".equals(type) && id.matches("UC[A-Za-z0-9_-]{22}"));
-                    if (!validProfile || !validId) { respond(client, 400, "application/json", error("Neplatná položka.")); return; }
+                    if (!validProfile || !validId) { respond(client, 400, "application/json", error(L.t("Neplatná položka.", "Invalid item."))); return; }
                     boolean removed = administration.remove(profile, type, id);
                     respond(client, removed ? 200 : 500, "application/json",
-                            removed ? new JSONObject().put("ok", true).toString() : error("Odebrání se nepodařilo."));
+                            removed ? new JSONObject().put("ok", true).toString() : error(L.t("Odebrání se nepodařilo.", "Removing failed.")));
                 } else if ("/api/category/create".equals(request.path)) {
-                    if (administration == null) { respond(client, 404, "application/json", error("Správa není dostupná.")); return; }
+                    if (administration == null) { respond(client, 404, "application/json", error(L.t("Správa není dostupná.", "Management is not available."))); return; }
                     String profile = data.optString("profile"), title = data.optString("title").trim();
-                    if (!validProfile(profile) || title.isEmpty() || title.length() > 60) { respond(client, 400, "application/json", error("Zadejte název kategorie (max. 60 znaků).")); return; }
+                    if (!validProfile(profile) || title.isEmpty() || title.length() > 60) { respond(client, 400, "application/json", error(L.t("Zadejte název kategorie (max. 60 znaků).", "Enter a category name (max. 60 characters)."))); return; }
                     String id = administration.createCategory(profile, title);
-                    respond(client, id == null ? 500 : 200, "application/json", id == null ? error("Kategorii se nepodařilo vytvořit.") : new JSONObject().put("ok", true).put("id", id).toString());
+                    respond(client, id == null ? 500 : 200, "application/json", id == null ? error(L.t("Kategorii se nepodařilo vytvořit.", "The category could not be created.")) : new JSONObject().put("ok", true).put("id", id).toString());
                 } else if ("/api/category/move".equals(request.path)) {
-                    if (administration == null) { respond(client, 404, "application/json", error("Správa není dostupná.")); return; }
+                    if (administration == null) { respond(client, 404, "application/json", error(L.t("Správa není dostupná.", "Management is not available."))); return; }
                     String profile = data.optString("profile"), id = data.optString("id"), category = data.optString("category");
-                    if (!validProfile(profile) || !id.matches("[A-Za-z0-9_-]{11}") || (!category.isEmpty() && !category.matches("[0-9a-fA-F-]{36}"))) { respond(client, 400, "application/json", error("Neplatné přesunutí.")); return; }
+                    if (!validProfile(profile) || !id.matches("[A-Za-z0-9_-]{11}") || (!category.isEmpty() && !category.matches("[0-9a-fA-F-]{36}"))) { respond(client, 400, "application/json", error(L.t("Neplatné přesunutí.", "Invalid move."))); return; }
                     boolean moved = administration.moveVideo(profile, id, category);
-                    respond(client, moved ? 200 : 400, "application/json", moved ? new JSONObject().put("ok", true).toString() : error("Video se nepodařilo přesunout."));
+                    respond(client, moved ? 200 : 400, "application/json", moved ? new JSONObject().put("ok", true).toString() : error(L.t("Video se nepodařilo přesunout.", "The video could not be moved.")));
                 } else if ("/api/profile/remove".equals(request.path)) {
-                    if (administration == null) { respond(client, 404, "application/json", error("Správa není dostupná.")); return; }
+                    if (administration == null) { respond(client, 404, "application/json", error(L.t("Správa není dostupná.", "Management is not available."))); return; }
                     String profile = data.optString("profile");
-                    if (!validProfile(profile)) { respond(client, 400, "application/json", error("Neplatný profil.")); return; }
+                    if (!validProfile(profile)) { respond(client, 400, "application/json", error(L.t("Neplatný profil.", "Invalid profile."))); return; }
                     boolean removed = administration.removeProfile(profile);
                     respond(client, removed ? 200 : 400, "application/json", removed ? new JSONObject().put("ok", true).toString()
-                            : error("Tento profil nejde smazat. Smazat jde jen profil vytvořený na TV."));
+                            : error(L.t("Tento profil nejde smazat. Smazat jde jen profil vytvořený na TV.", "This profile cannot be deleted.")));
                 } else if ("/api/category/remove".equals(request.path)) {
-                    if (administration == null) { respond(client, 404, "application/json", error("Správa není dostupná.")); return; }
+                    if (administration == null) { respond(client, 404, "application/json", error(L.t("Správa není dostupná.", "Management is not available."))); return; }
                     String profile = data.optString("profile"), id = data.optString("id");
-                    if (!validProfile(profile) || !id.matches("[0-9a-fA-F-]{36}")) { respond(client, 400, "application/json", error("Neplatná kategorie.")); return; }
+                    if (!validProfile(profile) || !id.matches("[0-9a-fA-F-]{36}")) { respond(client, 400, "application/json", error(L.t("Neplatná kategorie.", "Invalid category."))); return; }
                     boolean removed = administration.removeCategory(profile, id);
-                    respond(client, removed ? 200 : 400, "application/json", removed ? new JSONObject().put("ok", true).toString() : error("Kategorii se nepodařilo odebrat."));
+                    respond(client, removed ? 200 : 400, "application/json", removed ? new JSONObject().put("ok", true).toString() : error(L.t("Kategorii se nepodařilo odebrat.", "The category could not be removed.")));
                 } else if ("/api/preview".equals(request.path)) {
                     String link = data.optString("url");
                     String id = VideoStore.extractVideoId(link);
@@ -257,10 +257,10 @@ final class PhoneVideoServer implements AutoCloseable {
                         respond(client, 200, "application/json", result.toString()); return;
                     }
                     if (id == null) { respond(client, 400, "application/json", error(channels != null
-                            ? "Vložte odkaz na YouTube video nebo kanál." : "Vložte odkaz na konkrétní YouTube video.")); return; }
+                            ? "Vložte odkaz na YouTube video nebo kanál." : L.t("Vložte odkaz na konkrétní YouTube video.", "Paste a link to a specific YouTube video."))); return; }
                     JSONObject result;
                     try { result = lookup.find(id); }
-                    catch (Exception ignored) { result = new JSONObject().put("title", "").put("warning", "Název se nepodařilo načíst. Můžete ho doplnit ručně."); }
+                    catch (Exception ignored) { result = new JSONObject().put("title", "").put("warning", L.t("Název se nepodařilo načíst. Můžete ho doplnit ručně.", "The title could not be loaded. You can type it in.")); }
                     result.put("id", id);
                     respond(client, 200, "application/json", result.toString());
                 } else if ("/api/add".equals(request.path)) {
@@ -271,12 +271,12 @@ final class PhoneVideoServer implements AutoCloseable {
                     if (!validId || title.length() > 180
                             || !(validProfile(profile) || "both".equals(profile))) {
                         respond(client, 400, "application/json", error(channel ? "Zkontrolujte kanál, název a vybraný profil."
-                                : "Zkontrolujte video, název a vybraný profil.")); return;
+                                : L.t("Zkontrolujte video, název a vybraný profil.", "Check the video, title and selected profile."))); return;
                     }
                     if (title.isEmpty()) title = channel ? "Povolený kanál" : "YouTube video " + id;
                     boolean success;
                     synchronized (lifecycle) {
-                        if (!isOpen()) { respond(client, 410, "application/json", error("Přístup skončil. Otevřete nový QR kód na TV.")); return; }
+                        if (!isOpen()) { respond(client, 410, "application/json", error(L.t("Přístup skončil. Otevřete nový QR kód na TV.", "Access has ended. Open the new QR code in the app."))); return; }
                         String[] targets = "both".equals(profile) ? new String[]{"matysek", "filipek"} : new String[]{profile};
                         success = true;
                         for (String target : targets) {
@@ -285,10 +285,10 @@ final class PhoneVideoServer implements AutoCloseable {
                         }
                     }
                     respond(client, success ? 200 : 500, "application/json", success
-                            ? new JSONObject().put("ok", true).toString() : error("Uložení se nepodařilo. Zkuste to znovu."));
-                } else respond(client, 404, "application/json", error("Neznámá akce."));
+                            ? new JSONObject().put("ok", true).toString() : error(L.t("Uložení se nepodařilo. Zkuste to znovu.", "Saving failed. Try again.")));
+                } else respond(client, 404, "application/json", error(L.t("Neznámá akce.", "Unknown action.")));
             } catch (Exception ignored) {
-                try { respond(client, 400, "application/json", error("Neplatný požadavek.")); } catch (IOException ignoredAgain) { }
+                try { respond(client, 400, "application/json", error(L.t("Neplatný požadavek.", "Invalid request."))); } catch (IOException ignoredAgain) { }
             }
         } catch (IOException ignored) { }
         finally { clients.remove(socket); }
@@ -296,14 +296,14 @@ final class PhoneVideoServer implements AutoCloseable {
 
     /** Browser page: exchanges the pairing code shown on the TV for this server's session token. */
     private void pair(Socket client, Request request) throws Exception {
-        if (pairingCode == null) { respond(client, 404, "application/json", error("Párování není zapnuté.")); return; }
+        if (pairingCode == null) { respond(client, 404, "application/json", error(L.t("Párování není zapnuté.", "Pairing is not enabled."))); return; }
         if (!origin().equals(request.headers.get("origin"))
                 || !"application/json".equals(request.headers.getOrDefault("content-type", "").split(";", 2)[0].trim())) {
-            respond(client, 403, "application/json", error("Neplatný požadavek.")); return;
+            respond(client, 403, "application/json", error(L.t("Neplatný požadavek.", "Invalid request."))); return;
         }
         CodeCheck check = checkCode(new JSONObject(request.body).optString("code"));
-        if (check == CodeCheck.LOCKED) { respond(client, 429, "application/json", error("Příliš mnoho chybných pokusů. Zkuste to za minutu.")); return; }
-        if (check == CodeCheck.WRONG) { respond(client, 403, "application/json", error("Kód nesouhlasí. Najdete ho na TV ve Správci.")); return; }
+        if (check == CodeCheck.LOCKED) { respond(client, 429, "application/json", error(L.t("Příliš mnoho chybných pokusů. Zkuste to za minutu.", "Too many wrong attempts. Try again in a minute."))); return; }
+        if (check == CodeCheck.WRONG) { respond(client, 403, "application/json", error(L.t("Kód nesouhlasí. Najdete ho na TV ve Správci.", "Wrong code. You will find it in the app's Parent area."))); return; }
         respond(client, 200, "application/json", new JSONObject().put("token", token).toString());
     }
 
@@ -313,20 +313,17 @@ final class PhoneVideoServer implements AutoCloseable {
      * another site cannot send here without a CORS preflight this server never allows.
      */
     private void handleShare(Socket client, Request request) throws Exception {
-        if (administration == null) { respond(client, 404, "text/plain", "Sdílení není dostupné."); return; }
+        if (administration == null) { respond(client, 404, "text/plain", L.t("Sdílení není dostupné.", "Sharing is not available.")); return; }
         if (pairingCode != null) {
             CodeCheck check = checkCode(request.headers.get("x-bezpecne-video"));
-            if (check == CodeCheck.LOCKED) { respond(client, 429, "text/plain", "Příliš mnoho chybných pokusů. Zkuste to za minutu."); return; }
+            if (check == CodeCheck.LOCKED) { respond(client, 429, "text/plain", L.t("Příliš mnoho chybných pokusů. Zkuste to za minutu.", "Too many wrong attempts. Try again in a minute.")); return; }
             if (check == CodeCheck.WRONG) {
-                respond(client, 403, "text/plain", "Chybí nebo nesouhlasí kód z TV (Správce). Pošlete ho v hlavičce X-Bezpecne-Video.");
+                respond(client, 403, "text/plain", L.t("Chybí nebo nesouhlasí kód z TV (Správce). Pošlete ho v hlavičce X-Bezpecne-Video.", "The code from the app (Parent area) is missing or wrong. Send it in the X-Bezpecne-Video header."));
                 return;
             }
         }
         JSONArray profiles = administration.list().optJSONArray("profiles");
-        if (profiles == null) profiles = new JSONArray()
-                .put(new JSONObject().put("id", "matysek").put("name", "Matýsek").put("emoji", "🦊"))
-                .put(new JSONObject().put("id", "filipek").put("name", "Filípek").put("emoji", "🐸"))
-                .put(new JSONObject().put("id", "hudba").put("name", "Hudba").put("emoji", "🎵"));
+        if (profiles == null) profiles = new JSONArray();
         if ("GET".equals(request.method) && "/api/share/profiles".equals(request.path)) {
             JSONArray list = new JSONArray();
             for (int i = 0; i < profiles.length(); i++) {
@@ -344,13 +341,13 @@ final class PhoneVideoServer implements AutoCloseable {
             return;
         }
         if (!"POST".equals(request.method) || !"/api/share/add".equals(request.path)) {
-            respond(client, 404, "text/plain", "Neznámá akce."); return;
+            respond(client, 404, "text/plain", L.t("Neznámá akce.", "Unknown action.")); return;
         }
         if (pairingCode == null && !"1".equals(request.headers.get("x-bezpecne-video"))) {
-            respond(client, 403, "text/plain", "Chybí hlavička X-Bezpecne-Video: 1."); return;
+            respond(client, 403, "text/plain", L.t("Chybí hlavička X-Bezpecne-Video: 1.", "Missing X-Bezpecne-Video: 1 header.")); return;
         }
         if (!"application/json".equals(request.headers.getOrDefault("content-type", "").split(";", 2)[0].trim())) {
-            respond(client, 415, "text/plain", "Pošlete požadavek jako JSON."); return;
+            respond(client, 415, "text/plain", L.t("Pošlete požadavek jako JSON.", "Send the request as JSON.")); return;
         }
         JSONObject data = new JSONObject(request.body);
         String profile = matchProfile(profiles, data.optString("profile"));
@@ -368,8 +365,8 @@ final class PhoneVideoServer implements AutoCloseable {
             }
             boolean saved;
             synchronized (lifecycle) { saved = isOpen() && save.add(profile, videoId, title); }
-            respond(client, saved ? 200 : 500, "text/plain", saved ? "✓ Přidáno – " + profileName + ": " + title
-                    : "Video se nepodařilo uložit.");
+            respond(client, saved ? 200 : 500, "text/plain", saved ? L.t("✓ Přidáno – ", "✓ Added – ") + profileName + ": " + title
+                    : L.t("Video se nepodařilo uložit.", "The video could not be saved."));
             return;
         }
         ChannelLookup channels = channelLookup;
@@ -389,35 +386,35 @@ final class PhoneVideoServer implements AutoCloseable {
                     : "Kanál se nepodařilo uložit.");
             return;
         }
-        respond(client, 400, "text/plain", "Tohle není odkaz na YouTube video ani kanál.");
+        respond(client, 400, "text/plain", L.t("Tohle není odkaz na YouTube video ani kanál.", "This is not a link to a YouTube video."));
     }
 
     /** Tablets and phones paired with the TV: GET the shared library, POST their queued changes. */
     private void handleSync(Socket client, Request request) throws Exception {
         Sync current = sync;
-        if (current == null) { respond(client, 404, "application/json", error("Sladění není dostupné.")); return; }
+        if (current == null) { respond(client, 404, "application/json", error(L.t("Sladění není dostupné.", "Sync is not available."))); return; }
         if (pairingCode != null) {
             CodeCheck check = checkCode(request.headers.get("x-bezpecne-video"));
-            if (check == CodeCheck.LOCKED) { respond(client, 429, "application/json", error("Příliš mnoho chybných pokusů.")); return; }
-            if (check == CodeCheck.WRONG) { respond(client, 403, "application/json", error("Kód z TV nesouhlasí.")); return; }
+            if (check == CodeCheck.LOCKED) { respond(client, 429, "application/json", error(L.t("Příliš mnoho chybných pokusů.", "Too many wrong attempts."))); return; }
+            if (check == CodeCheck.WRONG) { respond(client, 403, "application/json", error(L.t("Kód z TV nesouhlasí.", "Wrong code."))); return; }
         } else if (!"1".equals(request.headers.get("x-bezpecne-video"))) {
-            respond(client, 403, "application/json", error("Chybí hlavička X-Bezpecne-Video.")); return;
+            respond(client, 403, "application/json", error(L.t("Chybí hlavička X-Bezpecne-Video.", "Missing X-Bezpecne-Video header."))); return;
         }
         if ("GET".equals(request.method) && "/api/sync/state".equals(request.path)) {
             respond(client, 200, "application/json", current.state().toString()); return;
         }
         if ("POST".equals(request.method) && "/api/sync/ops".equals(request.path)) {
             if (!"application/json".equals(request.headers.getOrDefault("content-type", "").split(";", 2)[0].trim())) {
-                respond(client, 415, "application/json", error("Pošlete JSON.")); return;
+                respond(client, 415, "application/json", error(L.t("Pošlete JSON.", "Send JSON."))); return;
             }
             JSONArray changes = new JSONObject(request.body).optJSONArray("ops");
-            if (changes == null || changes.length() > 100) { respond(client, 400, "application/json", error("Neplatné změny.")); return; }
+            if (changes == null || changes.length() > 100) { respond(client, 400, "application/json", error(L.t("Neplatné změny.", "Invalid changes."))); return; }
             int applied;
             synchronized (lifecycle) { applied = current.apply(changes); }
             respond(client, 200, "application/json", new JSONObject().put("ok", true).put("applied", applied).toString());
             return;
         }
-        respond(client, 404, "application/json", error("Neznámá akce."));
+        respond(client, 404, "application/json", error(L.t("Neznámá akce.", "Unknown action.")));
     }
 
     /** Accepts a profile id, its name ("Matýsek"), or name with emoji ("🦊 Matýsek"), ignoring case. */

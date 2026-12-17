@@ -1,4 +1,14 @@
 'use strict';
+// Czech in a Czech browser, English elsewhere. Elements with data-en get their English text.
+const CS = typeof navigator === 'undefined' || !navigator.language || /^cs\b/i.test(navigator.language);
+function T(cs, en) { return CS ? cs : en; }
+if (!CS && typeof document.querySelectorAll === 'function') {
+    document.documentElement.lang = 'en';
+    document.querySelectorAll('[data-en]').forEach(node => { node.innerHTML = node.getAttribute('data-en'); });
+    document.querySelectorAll('[data-en-placeholder]').forEach(node => { node.placeholder = node.getAttribute('data-en-placeholder'); });
+    document.querySelectorAll('[data-en-alt]').forEach(node => { node.alt = node.getAttribute('data-en-alt'); });
+    if (document.title) document.title = document.querySelector('meta[name=title-en]')?.content || document.title;
+}
 const byId = id => document.getElementById(id);
 const urlInput = byId('url'), preview = byId('preview'), status = byId('status');
 const localSession = '__LAN_SESSION_TOKEN__';
@@ -10,23 +20,23 @@ try {
 } catch (_) { }
 history.replaceState(null, '', '/');
 let selectedId = null, selectedType = 'video';
-let profiles = [['matysek', 'Matýsek'], ['filipek', 'Filípek'], ['hudba', 'Hudba']];
-const names = {matysek: 'Matýskovi', filipek: 'Filípkovi', hudba: 'v Hudbě', both: 'Matýskovi i Filípkovi'};
+let profiles = [];
+const names = {};
 /** Rebuilds the recipient choice from the profiles the TV reports, keeping the current selection. */
 let customProfiles = new Set();
 function profileRemoveButton(profile, name) {
     const remove = document.createElement('button'); remove.type = 'button'; remove.className = 'remove-profile';
-    remove.textContent = 'Smazat profil';
+    remove.textContent = T('Smazat profil', 'Delete profile');
     remove.addEventListener('click', async () => {
-        if (!confirm('Smazat profil „' + name + '“? Smažou se i jeho povolená videa, kanály, kategorie a rozkoukaná videa. Nejde to vrátit.')) return;
+        if (!confirm(T('Smazat profil „', 'Delete profile “') + name + T('“? Smažou se i jeho povolená videa, kategorie a rozkoukaná videa. Nejde to vrátit.', '”? Its allowed videos, categories and watch progress are deleted too. This cannot be undone.'))) return;
         remove.disabled = true;
-        try { await api('/api/profile/remove', {profile}); message('Profil „' + name + '“ je smazaný.', 'success'); await loadManaged(); }
+        try { await api('/api/profile/remove', {profile}); message(T('Profil „', 'Profile “') + name + T('“ je smazaný.', '” was deleted.'), 'success'); await loadManaged(); }
         catch (error) { message(error.message, 'error'); remove.disabled = false; }
     });
     return remove;
 }
 function showProfiles(list) {
-    if (!Array.isArray(list) || !list.length) return;
+    if (!Array.isArray(list)) return;
     customProfiles = new Set(list.filter(item => item.custom).map(item => item.id));
     profiles = list.filter(item => /^[a-z0-9]{1,24}$/.test(item.id)).map(item => [item.id, (item.emoji ? item.emoji + ' ' : '') + item.name]);
     for (const item of list) if (item.dative) names[item.id] = item.dative;
@@ -35,7 +45,7 @@ function showProfiles(list) {
     const current = document.querySelector('input[name=profile]:checked')?.value;
     box.textContent = '';
     const options = profiles.slice();
-    if (options.some(([id]) => id === 'matysek') && options.some(([id]) => id === 'filipek')) options.push(['both', 'Matýskovi i Filípkovi']);
+    if (!options.length) { box.textContent = T('V aplikaci zatím není žádný profil. Založ ho ve Správci (👤 Nový profil).', 'There is no profile in the app yet. Create one in the Parent area (👤 New profile).'); return; }
     options.forEach(([id, label], index) => {
         const wrapper = document.createElement('label');
         const input = document.createElement('input'); input.type = 'radio'; input.name = 'profile'; input.value = id;
@@ -43,7 +53,7 @@ function showProfiles(list) {
         const text = document.createElement('span'); text.textContent = label;
         wrapper.append(input, text); box.append(wrapper);
     });
-    if (!document.querySelector('input[name=profile]:checked')) box.querySelector('input').checked = true;
+    if (!document.querySelector('input[name=profile]:checked') && box.querySelector('input')) box.querySelector('input').checked = true;
 }
 function message(text, kind = '') { status.textContent = text; status.className = kind; }
 function savedCode() { try { return localStorage.getItem('pairCode') || ''; } catch (_) { return ''; } }
@@ -54,7 +64,7 @@ async function pairWith(code) {
     const result = await response.json();
     if (!response.ok) {
         if (response.status === 403) try { localStorage.removeItem('pairCode'); } catch (_) { }
-        throw new Error(result.error || 'Kód nesouhlasí.');
+        throw new Error(result.error || T('Kód nesouhlasí.', 'Wrong code.'));
     }
     token = result.token;
     try { sessionStorage.setItem('parentSession', token); localStorage.setItem('pairCode', code); } catch (_) { }
@@ -82,14 +92,14 @@ async function api(path, data, retried = false) {
             if (!retried && code) {
                 try { await pairWith(code); return await api(path, data, true); } catch (_) { }
             }
-            showPairing('Zadej kód z TV (Správce, dole „Kód pro telefon a PC“).');
-            throw new Error(result.error || 'Je potřeba kód z TV.');
+            showPairing(T('Zadej kód z TV (Správce, dole „Kód pro telefon a PC“).', 'Enter the code from the app (Parent area, at the bottom: “Code for phone and PC”).'));
+            throw new Error(result.error || T('Je potřeba kód z TV.', 'The code from the app is needed.'));
         }
-        if (!response.ok) throw new Error(result.error || 'Požadavek se nepodařilo dokončit.');
+        if (!response.ok) throw new Error(result.error || T('Požadavek se nepodařilo dokončit.', 'The request could not be completed.'));
         return result;
     } catch (error) {
         if (error instanceof TypeError || error.name === 'AbortError')
-            throw new Error('TV neodpovídá. Zkontroluj domácí síť a spuštěnou aplikaci v TV. Potom obnov tuto stránku.');
+            throw new Error(T('TV neodpovídá. Zkontroluj domácí síť a spuštěnou aplikaci v TV. Potom obnov tuto stránku.', 'The app is not responding. Check the home network and that the app is open, then reload this page.'));
         throw error;
     } finally { clearTimeout(timeout); }
 }
@@ -98,7 +108,7 @@ byId('lookup').addEventListener('submit', async event => {
     if (!token) return;
     preview.hidden = true; selectedId = null;
     byId('previewButton').disabled = true; urlInput.disabled = true;
-    message('Načítám…');
+    message(T('Načítám…', 'Loading…'));
     try {
         const data = await api('/api/preview', {url: urlInput.value.trim()});
         selectedId = data.id;
@@ -109,13 +119,13 @@ byId('lookup').addEventListener('submit', async event => {
         byId('title').value = data.title || '';
         byId('title').disabled = false; byId('recipients').disabled = false;
         byId('author').textContent = channel ? '📺 Celý kanál – povolí se i všechna jeho budoucí videa.' : (data.author || '');
-        byId('titleLabel').textContent = channel ? 'Název kanálu' : 'Název videa';
-        byId('recipientsLegend').textContent = channel ? 'Komu kanál povolit?' : 'Komu video povolit?';
-        byId('add').textContent = channel ? 'Povolit celý kanál' : 'Povolit video';
+        byId('titleLabel').textContent = channel ? 'Název kanálu' : T('Název videa', 'Video title');
+        byId('recipientsLegend').textContent = channel ? 'Komu kanál povolit?' : T('Komu video povolit?', 'Who may watch it?');
+        byId('add').textContent = channel ? 'Povolit celý kanál' : T('Povolit video', 'Allow video');
         byId('add').disabled = false; byId('another').hidden = true;
         preview.hidden = false;
         message(data.warning || (channel ? 'Zkontroluj kanál a vyber, komu ho chceš povolit.'
-            : 'Zkontroluj video a vyber, komu ho chceš povolit.'));
+            : T('Zkontroluj video a vyber, komu ho chceš povolit.', 'Check the video and choose who may watch it.')));
         preview.scrollIntoView({behavior: 'smooth', block: 'start'});
     } catch (error) { message(error.message, 'error'); }
     finally { byId('previewButton').disabled = false; urlInput.disabled = false; }
@@ -123,15 +133,17 @@ byId('lookup').addEventListener('submit', async event => {
 urlInput.addEventListener('input', () => { selectedId = null; preview.hidden = true; message(''); });
 byId('add').addEventListener('click', async () => {
     if (!selectedId) return;
-    const profile = document.querySelector('input[name=profile]:checked').value;
+    const chosen = document.querySelector('input[name=profile]:checked');
+    if (!chosen) { message(T('Nejdřív založ profil ve Správci aplikace.', 'First create a profile in the app\'s Parent area.'), 'error'); return; }
+    const profile = chosen.value;
     byId('add').disabled = true; byId('previewButton').disabled = true; urlInput.disabled = true;
     byId('title').disabled = true; byId('recipients').disabled = true;
-    message('Ukládám do TV…');
+    message(T('Ukládám do TV…', 'Saving…'));
     try {
         await api('/api/add', {id: selectedId, type: selectedType, title: byId('title').value.trim(), profile});
         message(selectedType === 'channel'
             ? '✓ Celý kanál je povolený ' + (names[profile] || profile) + '.\nNa TV otevři znovu profil – videa z kanálu se načtou mezi ostatními.'
-            : '✓ Video je povolené ' + (names[profile] || profile) + '.\nNa TV otevři znovu profil dítěte. Video najdeš v kategorii Vše.', 'success');
+            : T('✓ Video je povolené ', '✓ The video is allowed ') + (names[profile] || profile) + T('.\nNa TV otevři znovu profil dítěte. Video najdeš v kategorii Vše.', '.\nOpen the child\'s profile again in the app. The video is in the All category.'), 'success');
         byId('another').hidden = false;
         loadManaged();
     } catch (error) {
@@ -171,9 +183,9 @@ function itemRow(profile, type, item) {
     const label = document.createElement('div'); label.className = 'name'; label.title = name;
     const text = document.createElement('span'); text.textContent = name; label.append(text);
     const remove = document.createElement('button'); remove.type = 'button'; remove.className = 'remove';
-    remove.textContent = '×'; remove.setAttribute('aria-label', 'Odebrat: ' + name); remove.title = 'Odebrat';
+    remove.textContent = '×'; remove.setAttribute('aria-label', T('Odebrat: ', 'Remove: ') + name); remove.title = T('Odebrat', 'Remove');
     remove.addEventListener('click', async () => {
-        if (!confirm('Odebrat „' + name + '“?')) return;
+        if (!confirm(T('Odebrat „', 'Remove “') + name + '“?')) return;
         remove.disabled = true; tile.classList.add('busy');
         try { await api('/api/remove', {profile, type, id: item.id}); await loadManaged(); }
         catch (error) { message(error.message, 'error'); remove.disabled = false; tile.classList.remove('busy'); }
@@ -185,20 +197,20 @@ function emptyNote(text) { const p = document.createElement('p'); p.className = 
 function categoryColumn(profile, category, videos) {
     const column = document.createElement('section'); column.className = 'category';
     const header = document.createElement('div'); header.className = 'category-header';
-    const heading = document.createElement('h5'); heading.textContent = category?.title || 'Bez kategorie';
+    const heading = document.createElement('h5'); heading.textContent = category?.title || T('Bez kategorie', 'No category');
     header.append(heading);
     if (category) {
         const remove = document.createElement('button'); remove.type = 'button'; remove.className = 'category-remove';
-        remove.textContent = '×'; remove.title = 'Smazat kategorii'; remove.setAttribute('aria-label', 'Smazat kategorii ' + category.title);
+        remove.textContent = '×'; remove.title = T('Smazat kategorii', 'Delete category'); remove.setAttribute('aria-label', T('Smazat kategorii ', 'Delete category ') + category.title);
         remove.addEventListener('click', async () => {
-            if (!confirm('Smazat kategorii „' + category.title + '“? Videa zůstanou povolená a přesunou se do „Bez kategorie“.')) return;
+            if (!confirm(T('Smazat kategorii „', 'Delete category “') + category.title + T('“? Videa zůstanou povolená a přesunou se do „Bez kategorie“.', '”? The videos stay allowed and move to “No category”.'))) return;
             try { await api('/api/category/remove', {profile, id: category.id}); await loadManaged(); }
             catch (error) { message(error.message, 'error'); }
         });
         header.append(remove);
     }
     const list = document.createElement('div'); list.className = 'profile-list category-videos';
-    if (!videos.length) list.append(emptyNote('Sem přetáhněte video.'));
+    if (!videos.length) list.append(emptyNote(T('Sem přetáhněte video.', 'Drag a video here.')));
     for (const item of videos) list.append(itemRow(profile, 'video', item));
     const acceptDrop = event => { event.preventDefault(); column.classList.add('drop-target'); if (event.dataTransfer) event.dataTransfer.dropEffect = 'move'; };
     column.addEventListener('dragenter', acceptDrop); column.addEventListener('dragover', acceptDrop);
@@ -215,14 +227,14 @@ function categoryColumn(profile, category, videos) {
 function categoryBoard(profile, categories, videos) {
     const wrapper = document.createElement('div');
     const toolbar = document.createElement('div'); toolbar.className = 'category-toolbar';
-    const add = document.createElement('button'); add.type = 'button'; add.className = 'add-category'; add.textContent = '+  Nová kategorie';
+    const add = document.createElement('button'); add.type = 'button'; add.className = 'add-category'; add.textContent = T('+  Nová kategorie', '+  New category');
     add.addEventListener('click', async () => {
-        const title = prompt('Název nové kategorie:');
+        const title = prompt(T('Název nové kategorie:', 'Name of the new category:'));
         if (!title || !title.trim()) return;
         try { await api('/api/category/create', {profile, title: title.trim()}); await loadManaged(); }
         catch (error) { message(error.message, 'error'); }
     });
-    const help = document.createElement('span'); help.textContent = 'Videa přesouvejte přetažením myší.';
+    const help = document.createElement('span'); help.textContent = T('Videa přesouvejte přetažením myší.', 'Move videos by dragging them with the mouse.');
     toolbar.append(add, help); wrapper.append(toolbar);
     const board = document.createElement('div'); board.className = 'category-board';
     for (const category of categories) board.append(categoryColumn(profile, category, videos.filter(video => video.category === category.id)));
@@ -265,13 +277,8 @@ async function loadManaged() {
             const heading = document.createElement('h3'); heading.textContent = name;
             if (customProfiles.has(profile)) heading.append(profileRemoveButton(profile, name));
             root.append(heading);
-            const channels = data[profile]?.channels || [], videos = data[profile]?.videos || [], categories = data[profile]?.categories || [];
-            root.append(subheading('Povolené kanály (' + channels.length + ')'));
-            const channelList = document.createElement('div'); channelList.className = 'channel-list';
-            if (!channels.length) channelList.append(emptyNote('Žádné povolené kanály.'));
-            for (const item of channels) channelList.append(channelCard(profile, item));
-            root.append(channelList);
-            root.append(subheading('Povolená videa (' + videos.length + ')'));
+            const videos = data[profile]?.videos || [], categories = data[profile]?.categories || [];
+            root.append(subheading(T('Povolená videa (', 'Allowed videos (') + videos.length + ')'));
             root.append(categoryBoard(profile, categories, videos));
         }
     } catch (error) { message(error.message, 'error'); }
@@ -287,15 +294,15 @@ if (pairingForm) pairingForm.addEventListener('submit', async event => {
     try {
         await pairWith(byId('pairCode').value.replace(/\s/g, ''));
         pairingForm.hidden = true; byId('previewButton').disabled = false;
-        message('✓ Spárováno. Tento prohlížeč si kód pamatuje.', 'success');
+        message(T('✓ Spárováno. Tento prohlížeč si kód pamatuje.', '✓ Paired. This browser remembers the code.'), 'success');
         loadManaged();
     } catch (error) { message(error.message, 'error'); }
 });
 async function start() {
     if (!token && savedCode()) { try { await pairWith(savedCode()); } catch (_) { } }
     if (token) { loadManaged(); return; }
-    if (showPairing('Zadej kód z TV. Najdeš ho ve Správci dole („Kód pro telefon a PC“). Zadává se jen jednou.')) return;
+    if (showPairing(T('Zadej kód z TV. Najdeš ho ve Správci dole („Kód pro telefon a PC“). Zadává se jen jednou.', 'Enter the code from the app. It is at the bottom of the Parent area (“Code for phone and PC”). You enter it only once.'))) return;
     byId('previewButton').disabled = true;
-    message('Nejprve v rodičovské správě na TV otevři „Přidat video z mobilu“ a naskenuj QR kód.', 'error');
+    message(T('Nejprve v rodičovské správě na TV otevři „Přidat video z mobilu“ a naskenuj QR kód.', 'First open the Parent area in the app and scan the QR code.'), 'error');
 }
 start();
