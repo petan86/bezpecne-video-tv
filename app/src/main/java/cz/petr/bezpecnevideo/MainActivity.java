@@ -101,10 +101,19 @@ public final class MainActivity extends Activity {
     };
     private boolean onProfilePicker;
     private final AppUpdater updater = new AppUpdater(this);
+    private android.net.nsd.NsdManager.RegistrationListener announcement;
+    /** While the app is open on a paired tablet, fetch the TV's changes every 2 minutes. */
+    private final Runnable periodicSync = new Runnable() {
+        @Override public void run() {
+            LibrarySync.request(MainActivity.this);
+            playbackHandler.postDelayed(this, 120_000);
+        }
+    };
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
-        store = new VideoStore(this);
+        store = VideoStore.get(this);
+        LibrarySync.setListener(this::libraryChangedFromTv);
         history = new WatchHistory(this);
         root = new FrameLayout(this);
         setContentView(root);
@@ -725,6 +734,7 @@ public final class MainActivity extends Activity {
 
     @Override protected void onPause() {
         playbackHandler.removeCallbacks(progressPoll);
+        playbackHandler.removeCallbacks(periodicSync);
         if (nativePlayer != null) { nativePlayer.cancelUpNext(); nativePlayer.reportProgress(true); }
         if (webView == retainedPlayer) captureProgress(true);
         requestedVideo = null;
@@ -741,6 +751,8 @@ public final class MainActivity extends Activity {
         }
         if (webView != null) webView.onResume();
         if (onProfilePicker) updater.checkQuietly(() -> onProfilePicker && !isFinishing());
+        playbackHandler.removeCallbacks(periodicSync);
+        if (LibrarySync.paired(this)) playbackHandler.post(periodicSync);
         if (webView == retainedPlayer && playbackSession != null) {
             retainedPlayer.evaluateJavascript("if(window.resumeTracking)resumeTracking();", null);
             playbackHandler.removeCallbacks(progressPoll);
@@ -769,6 +781,117 @@ public final class MainActivity extends Activity {
         }
     }
 
+    /**
+     * The TV's state changed what this tablet shows: redraw the profile tiles or the open profile, but
+     * never interrupt a video or a parent's work.
+     */
+    private void libraryChangedFromTv() {
+        if (isDestroyed() || nativePlayer != null || webView != null || adminSearch) return;
+        if (onProfilePicker) showProfilePicker();
+        else if (activeProfile != null && currentGallery != null && root.getChildAt(0) == currentGallery) {
+            if (store.validProfile(activeProfile)) showLibrary(); else showProfilePicker();
+        }
+    }
+
+    /** Správce on a tablet: pair with the TV, or show the pairing and offer to sync now or disconnect. */
+    private void syncWithTv() {
+        if (LibrarySync.paired(this)) {
+            String status;
+            switch (LibrarySync.state()) {
+                case OK: status = "Naposledy sladěno: " + android.text.format.DateFormat.getTimeFormat(this)
+                        .format(new java.util.Date(store.lastSync())); break;
+                case TV_UNREACHABLE: status = "TV teď není dostupná (je zapnutá a na stejné Wi-Fi?)."; break;
+                case KEY_REJECTED: status = "TV propojení odmítla. Propojte tablet znovu."; break;
+                default: status = "Slaďuji…";
+            }
+            new AlertDialog.Builder(this).setTitle("Propojeno s TV")
+                    .setMessage(store.syncOrigin() + "\n" + status)
+                    .setPositiveButton("Sladit teď", (d, w) -> {
+                        LibrarySync.request(this);
+                        Toast.makeText(this, "Slaďuji s TV…", Toast.LENGTH_SHORT).show();
+                    })
+                    .setNeutralButton("Zrušit propojení", (d, w) -> {
+                        LibrarySync.unpair(this);
+                        playbackHandler.removeCallbacks(periodicSync);
+                        Toast.makeText(this, "Propojení s TV je zrušené. Obsah na tabletu zůstal.", Toast.LENGTH_LONG).show();
+                        showParentArea();
+                    })
+                    .setNegativeButton("Zavřít", null).show();
+            return;
+        }
+        Toast.makeText(this, "Hledám TV v domácí síti…", Toast.LENGTH_SHORT).show();
+        PhoneVideoServer server = phoneServer;
+        new TvFinder(this).excluding(server == null ? null : server.origin()).find(found -> {
+            if (isDestroyed()) return;
+            List<String> labels = new ArrayList<>();
+            for (TvFinder.Tv tv : found) labels.add("📺   " + tv.name + "   (" + tv.origin.replace("http://", "") + ")");
+            labels.add("⌨   Zadat adresu TV ručně");
+            new AlertDialog.Builder(this).setTitle(found.isEmpty() ? "TV nenalezena – zadejte adresu" : "Vyberte TV")
+                    .setItems(labels.toArray(new String[0]), (d, which) -> {
+                        if (which < found.size()) askTvPin(found.get(which).origin);
+                        else askTvAddress();
+                    }).setNegativeButton("Zrušit", null).show();
+        });
+    }
+
+    private void askTvAddress() {
+        EditText address = input("např. 192.168.1.20:32795");
+        address.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        new AlertDialog.Builder(this).setTitle("Adresa TV")
+                .setMessage("Najdete ji na TV ve Správci dole („Správa obsahu z PC“).")
+                .setView(address)
+                .setPositiveButton("Další", (d, w) -> {
+                    String origin = LanHttp.normaliseOrigin(address.getText().toString());
+                    if (origin == null) Toast.makeText(this, "To není adresa v domácí síti.", Toast.LENGTH_LONG).show();
+                    else askTvPin(origin);
+                }).setNegativeButton("Zrušit", null).show();
+    }
+
+    private void askTvPin(String origin) {
+        EditText pin = input("PIN rodiče na TV");
+        pin.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD);
+        new AlertDialog.Builder(this).setTitle("Rodičovský PIN na TV")
+                .setMessage("Obsah tabletu se přidá do TV a pak se bude slaďovat oběma směry.")
+                .setView(pin)
+                .setPositiveButton("Propojit", (d, w) -> {
+                    Toast.makeText(this, "Propojuji s TV…", Toast.LENGTH_SHORT).show();
+                    LibrarySync.pair(this, origin, pin.getText().toString(), android.os.Build.MODEL, result -> {
+                        if (isDestroyed()) return;
+                        String message;
+                        switch (result) {
+                            case OK: message = "Tablet je propojený s TV. Profily a videa se budou slaďovat samy."; break;
+                            case WRONG_PIN: message = "Nesprávný PIN TV."; break;
+                            case LOCKED: message = "Příliš mnoho pokusů. Zkuste to za 5 minut."; break;
+                            case TV_IS_PAIRED: message = "Tohle zařízení je samo propojené s jinou TV. Vyberte hlavní TV."; break;
+                            default: message = "TV neodpovídá. Je zapnutá, s otevřenou aplikací a na stejné Wi-Fi?";
+                        }
+                        Toast.makeText(this, message, Toast.LENGTH_LONG).show();
+                        if (result == LibrarySync.PairResult.OK) {
+                            // A paired tablet is not a TV: stop offering it to other devices.
+                            if (announcement != null) { TvFinder.withdraw(this, announcement); announcement = null; }
+                            playbackHandler.removeCallbacks(periodicSync);
+                            playbackHandler.postDelayed(periodicSync, 120_000);
+                            showParentArea();
+                        }
+                    });
+                }).setNegativeButton("Zrušit", null).show();
+    }
+
+    /** Správce on the TV: how many devices sync with it, and a way to disconnect them all. */
+    private void manageSyncedDevices() {
+        int count = store.syncDeviceCount();
+        new AlertDialog.Builder(this).setTitle("Propojená zařízení")
+                .setMessage(count == 0 ? "S touto TV zatím není propojený žádný tablet ani telefon.\n\n"
+                        + "Na tabletu otevřete Správce → 📺 Propojit s TV."
+                        : "Počet propojených zařízení: " + count + "."
+                        + "\n\nOdpojená zařízení si nechají svůj obsah, ale přestanou se slaďovat.")
+                .setPositiveButton("Zavřít", null)
+                .setNeutralButton(count == 0 ? null : "Odpojit všechna", (d, w) -> {
+                    store.removeSyncDevices();
+                    Toast.makeText(this, "Všechna zařízení jsou odpojená.", Toast.LENGTH_LONG).show();
+                }).show();
+    }
+
     /** The parent area: only the three everyday actions. Content is managed from the PC page. */
     private void showParentArea() {
         adminSearch = false;
@@ -793,7 +916,12 @@ public final class MainActivity extends Activity {
         hidden.setOnClickListener(v -> showHiddenVideos());
         Button pin = button("🔒  Změnit PIN", NAVY);
         pin.setOnClickListener(v -> changePin());
-        for (Button small : new Button[]{hidden, pin}) {
+        boolean paired = LibrarySync.paired(this);
+        int devices = store.syncDeviceCount();
+        Button sync = button(paired ? "📺  Propojeno s TV" : devices > 0 ? "🔗  Propojená zařízení (" + devices + ")" : "📺  Propojit s TV", NAVY);
+        sync.setOnClickListener(v -> { if (!paired && devices > 0) manageSyncedDevices(); else syncWithTv(); });
+        if (!paired && devices > 0) sync.setOnLongClickListener(v -> { syncWithTv(); return true; });
+        for (Button small : new Button[]{hidden, sync, pin}) {
             LinearLayout.LayoutParams smallSize = new LinearLayout.LayoutParams(dp(260), dp(52));
             smallSize.setMargins(dp(10), 0, dp(10), 0);
             smallActions.addView(small, smallSize);
@@ -949,7 +1077,33 @@ public final class MainActivity extends Activity {
                 .channels(ChannelIdentity::resolve, (profile, id, title) -> {
                     return store.addChannel(profile, id, title);
                 })
-                .profiles(store::validProfile);
+                .profiles(store::validProfile)
+                .sync(new PhoneVideoServer.Sync() {
+                    @Override public String pair(String pin, String deviceName) {
+                        return store.checkPin(pin) ? store.addSyncDevice(deviceName) : null;
+                    }
+                    @Override public boolean isPairedElsewhere() { return LibrarySync.paired(MainActivity.this); }
+                    @Override public boolean authorized(String key) { return store.isSyncDevice(key); }
+                    @Override public JSONObject state() { return store.exportLibrary(); }
+                    @Override public void apply(JSONArray ops) {
+                        Set<String> profilesBefore = new HashSet<>();
+                        for (VideoStore.Profile profile : store.profiles()) profilesBefore.add(profile.id);
+                        for (int i = 0; i < ops.length(); i++) store.apply(ops.optJSONObject(i));
+                        Set<String> profilesAfter = new HashSet<>();
+                        for (VideoStore.Profile profile : store.profiles()) profilesAfter.add(profile.id);
+                        for (String removed : profilesBefore) if (!profilesAfter.contains(removed)) history.clear(removed);
+                        if (!profilesBefore.equals(profilesAfter)) runOnUiThread(() -> {
+                            if (activeProfile != null && !store.validProfile(activeProfile)) {
+                                if (nativePlayer != null || webView != null) closePlayer();
+                                showProfilePicker();
+                            } else if (onProfilePicker) showProfilePicker();
+                        });
+                    }
+                });
+        if (announcement == null && !LibrarySync.paired(this)) {
+            String ip = phoneServer.origin().replace("http://", "").split(":")[0];
+            announcement = TvFinder.announce(this, "Bezpečné video – " + android.os.Build.MODEL, ip, 32795);
+        }
         return phoneServer;
     }
 
@@ -998,6 +1152,7 @@ public final class MainActivity extends Activity {
         phoneStopped = true;
         playbackHandler.removeCallbacks(startLan);
         if (phoneServer != null) { phoneServer.close(); phoneServer = null; }
+        if (announcement != null) { TvFinder.withdraw(this, announcement); announcement = null; }
     }
 
     private void askSearchText() {

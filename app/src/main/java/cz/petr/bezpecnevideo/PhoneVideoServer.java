@@ -1,5 +1,6 @@
 package cz.petr.bezpecnevideo;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -40,6 +41,22 @@ final class PhoneVideoServer implements AutoCloseable {
     /** Resolves a channel link (/channel/UC…, /@handle…) to its id and name. */
     interface ChannelLookup { VideoStore.Channel find(String link) throws Exception; }
     interface ChannelSave { boolean add(String profile, String channelId, String title); }
+    /** The TV side of syncing with paired tablets and phones (see LibrarySync). */
+    interface Sync {
+        /** The parent PIN of this TV opens pairing; returns the new device's key, or null for a wrong PIN. */
+        String pair(String pin, String deviceName);
+        /** True when this device is itself paired with another TV and so cannot be a hub. */
+        boolean isPairedElsewhere();
+        boolean authorized(String key);
+        JSONObject state();
+        void apply(JSONArray ops);
+    }
+    /** After this many wrong PINs pairing is locked for PAIR_LOCK_MS. */
+    static final int PAIR_ATTEMPTS = 5;
+    static final long PAIR_LOCK_MS = TimeUnit.MINUTES.toMillis(5);
+    private volatile Sync sync;
+    private int pairFailures;
+    private long pairLockedUntil;
     private volatile ChannelLookup channelLookup;
     private volatile ChannelSave channelSave;
     private volatile java.util.function.Predicate<String> profileCheck =
@@ -88,6 +105,9 @@ final class PhoneVideoServer implements AutoCloseable {
         thread.start();
     }
 
+    /** Enables syncing with paired tablets and phones. */
+    PhoneVideoServer sync(Sync value) { sync = value; return this; }
+
     /** Enables allowing whole channels from the browser. */
     PhoneVideoServer channels(ChannelLookup lookup, ChannelSave save) {
         channelLookup = lookup; channelSave = save; return this;
@@ -129,6 +149,7 @@ final class PhoneVideoServer implements AutoCloseable {
                 if ("GET".equals(request.method) && "/phone.js".equals(request.path)) {
                     respond(client, 200, "text/javascript", script); return;
                 }
+                if (request.path.startsWith("/api/sync/")) { handleSync(client, request); return; }
                 if (!"POST".equals(request.method)) { respond(client, 405, "text/plain", "Method not allowed"); return; }
                 String authorization = request.headers.getOrDefault("authorization", "");
                 if (!origin().equals(request.headers.get("origin")) || !MessageDigest.isEqual(
@@ -245,6 +266,46 @@ final class PhoneVideoServer implements AutoCloseable {
     private static String error(String message) {
         try { return new JSONObject().put("error", message).toString(); }
         catch (Exception impossible) { return "{}"; }
+    }
+
+    /**
+     * Sync requests come from the app on a paired device, not from a browser: they carry the device's
+     * key in X-Sync-Key instead of the browser session. Pairing itself needs the parent PIN.
+     */
+    private void handleSync(Socket client, Request request) throws Exception {
+        Sync current = sync;
+        if (current == null) { respond(client, 404, "application/json", error("Slaďování není dostupné.")); return; }
+        if ("/api/sync/pair".equals(request.path) && "POST".equals(request.method)) {
+            if (current.isPairedElsewhere()) {
+                respond(client, 409, "application/json", error("Toto zařízení je samo propojené s jinou TV.")); return;
+            }
+            JSONObject data = new JSONObject(request.body);
+            String pin = data.optString("pin"), name = data.optString("name");
+            String key;
+            synchronized (this) {
+                long now = System.nanoTime() / 1_000_000;
+                if (now < pairLockedUntil) { respond(client, 429, "application/json", error("Příliš mnoho pokusů. Zkuste to za pár minut.")); return; }
+                key = pin.matches("[0-9]{4,8}") ? current.pair(pin, name.length() > 60 ? name.substring(0, 60) : name) : null;
+                if (key == null) {
+                    if (++pairFailures >= PAIR_ATTEMPTS) { pairFailures = 0; pairLockedUntil = now + PAIR_LOCK_MS; }
+                    respond(client, 403, "application/json", error("Nesprávný PIN.")); return;
+                }
+                pairFailures = 0;
+            }
+            respond(client, 200, "application/json", new JSONObject().put("key", key).toString());
+            return;
+        }
+        if (!current.authorized(request.headers.get("x-sync-key"))) {
+            respond(client, 403, "application/json", error("Zařízení není propojené.")); return;
+        }
+        if ("/api/sync/state".equals(request.path) && "GET".equals(request.method)) {
+            respond(client, 200, "application/json", current.state().toString());
+        } else if ("/api/sync/ops".equals(request.path) && "POST".equals(request.method)) {
+            JSONArray ops = new JSONObject(request.body).optJSONArray("ops");
+            if (ops == null) { respond(client, 400, "application/json", error("Neplatné změny.")); return; }
+            current.apply(ops);
+            respond(client, 200, "application/json", new JSONObject().put("ok", true).toString());
+        } else respond(client, 404, "application/json", error("Neznámá akce."));
     }
 
     private boolean validProfile(String profile) {
