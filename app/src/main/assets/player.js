@@ -52,6 +52,21 @@ function recoverStalledPlayback(now) {
 
 function resumeTracking() { suspended = false; }
 
+// Remote control: the app forwards D-pad keys here, the YouTube player itself is never covered.
+function togglePlayback() {
+    if (!ready) return;
+    if (player.getPlayerState() === 1) player.pauseVideo(); else player.playVideo();
+}
+
+function seekBy(seconds) {
+    if (!ready) return;
+    var position = player.getCurrentTime(), duration = player.getDuration();
+    if (!isFinite(position)) return;
+    var target = Math.max(0, position + seconds);
+    if (isFinite(duration) && duration > 0) target = Math.min(target, Math.max(0, duration - 1));
+    player.seekTo(target, true);
+}
+
 function onYouTubeIframeAPIReady() {
     player = new YT.Player('player', {
         width: '100%', height: '100%',

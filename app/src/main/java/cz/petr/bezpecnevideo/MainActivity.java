@@ -219,6 +219,8 @@ public final class MainActivity extends Activity {
         LinearLayout footer = new LinearLayout(this);
         footer.setOrientation(LinearLayout.VERTICAL);
         VideoGallery grid = new VideoGallery(this, content, footer, this::play, this::videoOptions);
+        String galleryProfile = activeProfile;
+        grid.hideWhen(video -> store.isVideoBlocked(galleryProfile, video.id));
         currentGallery = grid;
         content = footer;
         content.setTag(grid);
@@ -280,7 +282,7 @@ public final class MainActivity extends Activity {
     }
 
     private boolean isVideoAllowed(String profile, VideoStore.Video video) {
-        if (profile == null) return false;
+        if (profile == null || store.isVideoBlocked(profile, video.id)) return false;
         for (VideoStore.Video approved : store.videos(profile)) if (approved.id.equals(video.id)) return true;
         String channel = video.channelId;
         if (channel != null && builtIn(profile, channel)) return true;
@@ -301,9 +303,48 @@ public final class MainActivity extends Activity {
 
     private void videoOptions(VideoStore.Video video) {
         WatchHistory.Entry entry = history.find(activeProfile, video.id);
-        new AlertDialog.Builder(this).setTitle(video.title.split("  •  ", 2)[0])
+        String name = video.title.split("  •  ", 2)[0];
+        new AlertDialog.Builder(this).setTitle(name)
                 .setItems(new String[]{entry != null && !entry.completed ? "Pokračovat od " + VideoGallery.time(entry.position) : "Přehrát",
-                        "Přehrát od začátku"}, (dialog, which) -> play(video, which == 1)).show();
+                        "Přehrát od začátku", "🚫   Skrýt toto video (rodič, PIN)"}, (dialog, which) -> {
+                    if (which < 2) play(video, which == 1);
+                    else hideVideo(activeProfile, video, name);
+                }).show();
+    }
+
+    /** Parent hides one video, e.g. a single unwanted video of an allowed channel. Undo on the PC page or in Správce. */
+    private void hideVideo(String profile, VideoStore.Video video, String name) {
+        if (profile == null) return;
+        VideoGallery gallery = currentGallery;
+        requestPin(() -> {
+            if (!store.blockVideo(profile, video)) {
+                Toast.makeText(this, "Video se nepodařilo skrýt.", Toast.LENGTH_LONG).show();
+                return;
+            }
+            if (gallery != null && gallery == currentGallery) gallery.removeVideo(video.id);
+            Toast.makeText(this, "„" + name + "“ je skryté. Vrátit ho jde ve Správci nebo na stránce pro PC.",
+                    Toast.LENGTH_LONG).show();
+        });
+    }
+
+    /** Správce: hidden videos of one profile; choosing one allows it again. */
+    private void showHiddenVideos() {
+        chooseProfile("Skrytá videa – vyberte profil",
+                profile -> !store.blockedVideos(profile).isEmpty(),
+                profile -> {
+                    List<VideoStore.Video> blocked = store.blockedVideos(profile);
+                    if (blocked.isEmpty()) {
+                        Toast.makeText(this, "Tento profil nemá žádná skrytá videa.", Toast.LENGTH_LONG).show();
+                        return;
+                    }
+                    String[] labels = new String[blocked.size()];
+                    for (int i = 0; i < labels.length; i++) labels[i] = "↩   " + blocked.get(i).title.split("  •  ", 2)[0];
+                    new AlertDialog.Builder(this).setTitle("Vyberte video, které chcete znovu povolit")
+                            .setItems(labels, (dialog, which) -> {
+                                store.unblockVideo(profile, blocked.get(which).id);
+                                Toast.makeText(this, "Video je znovu povolené.", Toast.LENGTH_SHORT).show();
+                            }).setNegativeButton("Zavřít", null).show();
+                });
     }
 
     private View tvHomeHeader() {
@@ -577,6 +618,54 @@ public final class MainActivity extends Activity {
         Toast.makeText(this, "Nativní stream nebyl dostupný, používám záložní přehrávač.", Toast.LENGTH_LONG).show();
     }
 
+    /** Left/right hold in the fallback player: when it started (0 = not held) and when it last seeked. */
+    private long seekHoldStart, lastSeekAt;
+
+    /**
+     * Remote control in the fallback (IFrame) player: OK pauses, left/right skip 10 s (30 s steps
+     * after holding for 10 s). The page itself never gets these keys, so they are forwarded to player.js.
+     */
+    @Override public boolean dispatchKeyEvent(android.view.KeyEvent event) {
+        if (nativePlayer == null && retainedPlayer != null && webView == retainedPlayer) {
+            String action = null;
+            switch (event.getKeyCode()) {
+                case android.view.KeyEvent.KEYCODE_DPAD_CENTER:
+                case android.view.KeyEvent.KEYCODE_ENTER:
+                case android.view.KeyEvent.KEYCODE_NUMPAD_ENTER:
+                case android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE:
+                case android.view.KeyEvent.KEYCODE_SPACE:
+                    action = "togglePlayback()"; break;
+                case android.view.KeyEvent.KEYCODE_MEDIA_PLAY:
+                    action = "ready&&player.playVideo()"; break;
+                case android.view.KeyEvent.KEYCODE_MEDIA_PAUSE:
+                    action = "ready&&player.pauseVideo()"; break;
+                case android.view.KeyEvent.KEYCODE_DPAD_RIGHT:
+                case android.view.KeyEvent.KEYCODE_MEDIA_FAST_FORWARD:
+                    action = "seekBy(10)"; break;
+                case android.view.KeyEvent.KEYCODE_DPAD_LEFT:
+                case android.view.KeyEvent.KEYCODE_MEDIA_REWIND:
+                    action = "seekBy(-10)"; break;
+                default: break;
+            }
+            if (action != null) {
+                boolean seek = action.startsWith("seekBy");
+                if (event.getAction() == android.view.KeyEvent.ACTION_UP) seekHoldStart = 0;
+                if (event.getAction() != android.view.KeyEvent.ACTION_DOWN) return true;
+                if (seek && event.getRepeatCount() > 0) {
+                    // Holding an arrow keeps seeking, but at most every 300 ms; 30 s steps after 10 s.
+                    long now = android.os.SystemClock.uptimeMillis();
+                    if (seekHoldStart == 0) seekHoldStart = now;
+                    if (now - lastSeekAt < 300) return true;
+                    if (now - seekHoldStart >= 10_000) action = action.replace("10", "30");
+                } else if (!seek && event.getRepeatCount() > 0) return true;
+                if (seek) lastSeekAt = android.os.SystemClock.uptimeMillis();
+                retainedPlayer.evaluateJavascript("if(window.togglePlayback){" + action + "}", null);
+                return true;
+            }
+        }
+        return super.dispatchKeyEvent(event);
+    }
+
     private String playerScript() {
         try (BufferedReader reader = new BufferedReader(new InputStreamReader(getAssets().open("player.js"), "UTF-8"))) {
             StringBuilder script = new StringBuilder();
@@ -698,12 +787,20 @@ public final class MainActivity extends Activity {
             size.setMargins(dp(60), dp(10), dp(60), dp(10));
             content.addView(button, size);
         }
+        LinearLayout smallActions = new LinearLayout(this);
+        smallActions.setGravity(Gravity.CENTER_HORIZONTAL);
+        Button hidden = button("🚫  Skrytá videa", NAVY);
+        hidden.setOnClickListener(v -> showHiddenVideos());
         Button pin = button("🔒  Změnit PIN", NAVY);
         pin.setOnClickListener(v -> changePin());
-        LinearLayout.LayoutParams pinSize = new LinearLayout.LayoutParams(dp(260), dp(52));
-        pinSize.gravity = Gravity.CENTER_HORIZONTAL;
-        pinSize.setMargins(0, dp(14), 0, 0);
-        content.addView(pin, pinSize);
+        for (Button small : new Button[]{hidden, pin}) {
+            LinearLayout.LayoutParams smallSize = new LinearLayout.LayoutParams(dp(260), dp(52));
+            smallSize.setMargins(dp(10), 0, dp(10), 0);
+            smallActions.addView(small, smallSize);
+        }
+        LinearLayout.LayoutParams rowSize = new LinearLayout.LayoutParams(-1, -2);
+        rowSize.setMargins(0, dp(14), 0, 0);
+        content.addView(smallActions, rowSize);
         PhoneVideoServer server = phoneServer;
         String pc = server != null && server.isOpen() ? "   •   Správa obsahu z PC: " + server.origin() + "/" : "";
         TextView info = text("Verze " + installedVersion() + pc, 14, Color.GRAY);
@@ -813,11 +910,19 @@ public final class MainActivity extends Activity {
                     @Override public JSONObject list() { return remoteParentList(); }
                     @Override public boolean remove(String profile, String type, String id) {
                         if ("video".equals(type)) store.removeVideo(profile, id);
+                        else if ("blocked".equals(type)) store.unblockVideo(profile, id);
                         else {
                             if (builtIn(profile, id)) store.removeBuiltIn(profile, id);
                             store.removeChannel(profile, id);
                         }
                         return true;
+                    }
+                    @Override public boolean blockVideo(String profile, String videoId, String title) {
+                        boolean blocked = store.blockVideo(profile, new VideoStore.Video(videoId, title));
+                        if (blocked) runOnUiThread(() -> {
+                            if (profile.equals(activeProfile) && currentGallery != null) currentGallery.removeVideo(videoId);
+                        });
+                        return blocked;
                     }
                     @Override public String createCategory(String profile, String title) {
                         return store.addCategory(profile, title);
@@ -870,7 +975,9 @@ public final class MainActivity extends Activity {
             result.put("profiles", profiles);
             for (VideoStore.Profile meta : store.profiles()) {
                 String profile = meta.id;
-                JSONArray videos = new JSONArray(), channels = new JSONArray();
+                JSONArray videos = new JSONArray(), channels = new JSONArray(), blocked = new JSONArray();
+                for (VideoStore.Video video : store.blockedVideos(profile))
+                    blocked.put(new JSONObject().put("id", video.id).put("title", video.title));
                 for (VideoStore.Video video : store.videos(profile))
                     videos.put(new JSONObject().put("id", video.id).put("title", video.title).put("category", video.categoryId));
                 JSONArray categories = new JSONArray();
@@ -880,7 +987,8 @@ public final class MainActivity extends Activity {
                     if (!store.isBuiltInRemoved(profile, builtIn[0])) channels.put(new JSONObject().put("id", builtIn[0]).put("title", builtIn[1]).put("builtin", true));
                 for (VideoStore.Channel channel : store.channels(profile))
                     channels.put(new JSONObject().put("id", channel.id).put("title", channel.title));
-                result.put(profile, new JSONObject().put("videos", videos).put("channels", channels).put("categories", categories));
+                result.put(profile, new JSONObject().put("videos", videos).put("channels", channels).put("categories", categories)
+                        .put("blocked", blocked));
             }
         } catch (Exception ignored) { }
         return result;

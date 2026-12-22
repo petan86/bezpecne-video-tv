@@ -73,6 +73,7 @@ final class NativeYouTubePlayer extends FrameLayout {
     private final Button captionsButton;
     private final LinearLayout actions;
     private final Listener listener;
+    private final String videoId;
     private static final long ACTIONS_HIDE_DELAY_MS = 3_000;
     /** Highest offered video resolution (lines). */
     private static final int MAX_HEIGHT = 720;
@@ -110,6 +111,7 @@ final class NativeYouTubePlayer extends FrameLayout {
     NativeYouTubePlayer(Context context, String videoId, double startSeconds, Listener listener) {
         super(context);
         this.listener = listener;
+        this.videoId = videoId;
         setBackgroundColor(Color.BLACK);
         playerView = new PlayerView(context);
         playerView.setUseController(true);
@@ -154,8 +156,44 @@ final class NativeYouTubePlayer extends FrameLayout {
         return result;
     }
 
-    private void load(String videoId) {
-        message.setText("Připravuji nativní přehrávač…");
+    /**
+     * YouTube now and then refuses a part of a stream (HTTP 403) or the stream URLs expire. Fresh URLs
+     * from a new extraction fix that, so the player re-extracts and continues from the same position
+     * this many times before giving up on native playback.
+     */
+    private static final int MAX_STREAM_REFRESHES = 3;
+    /** Playback that ran this long since the last refresh earns the refresh budget back. */
+    private static final long REFRESH_BUDGET_RESET_MS = 120_000;
+    private int streamRefreshes;
+    private long lastRefreshAt;
+    private boolean refreshing;
+
+    /**
+     * Network and HTTP errors (Media3 codes 2000–2999) are worth fresh stream URLs; decoder and format
+     * errors are not.
+     */
+    static boolean isStreamRefreshable(int errorCode) {
+        return errorCode >= 2000 && errorCode < 3000;
+    }
+
+    private boolean refreshStreams(long positionMs) {
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (lastRefreshAt != 0 && now - lastRefreshAt > REFRESH_BUDGET_RESET_MS) streamRefreshes = 0;
+        if (refreshing || streamRefreshes >= MAX_STREAM_REFRESHES || loader.isShutdown()) return false;
+        streamRefreshes++;
+        lastRefreshAt = now;
+        refreshing = true;
+        initialPositionMs = positionMs;
+        loading.setVisibility(VISIBLE);
+        load(videoId, true);
+        return true;
+    }
+
+    private void load(String videoId) { load(videoId, false); }
+
+    private void load(String videoId, boolean refresh) {
+        if (!refresh) message.setText("Připravuji nativní přehrávač…");
+        int previousHeight = !refresh || qualities.isEmpty() ? -1 : height(qualities.get(selectedQuality));
         loader.execute(() -> {
             try {
                 initializeExtractor();
@@ -189,16 +227,23 @@ final class NativeYouTubePlayer extends FrameLayout {
                 subtitles = new ArrayList<>(info.getSubtitles());
                 subtitles.removeIf(stream -> !stream.isUrl() || stream.getContent().isEmpty());
                 selectedQuality = defaultQuality(qualities);
+                if (previousHeight > 0) {
+                    for (int i = 0; i < qualities.size(); i++)
+                        if (height(qualities.get(i)) == previousHeight) { selectedQuality = i; break; }
+                }
+                if (selectedSubtitle >= subtitles.size()) selectedSubtitle = -1;
                 durationMs = info.getDuration() > 0 ? info.getDuration() * 1000 : 0;
                 ladder = audios.isEmpty() || durationMs <= 0 ? new ArrayList<>() : adaptiveLadder(info.getVideoOnlyStreams());
                 post(() -> {
+                    if (loader.isShutdown()) return;
+                    refreshing = false;
                     loading.setVisibility(GONE); message.setVisibility(GONE);
                     qualityButton.setEnabled(true); captionsButton.setEnabled(!subtitles.isEmpty());
                     playSelection(initialPositionMs);
-                    qualityButton.requestFocus();
+                    if (!refresh) qualityButton.requestFocus();
                 });
             } catch (Exception error) {
-                post(() -> reportError("extrakce: " + safeMessage(error)));
+                post(() -> { refreshing = false; reportError("extrakce: " + safeMessage(error)); });
             }
         });
     }
@@ -277,6 +322,9 @@ final class NativeYouTubePlayer extends FrameLayout {
         currentHeight = 0;
         player.addListener(new Player.Listener() {
             @Override public void onPlayerError(androidx.media3.common.PlaybackException error) {
+                // Refused or expired stream URLs: fetch fresh ones and keep the adaptive stream, which
+                // plays smoothly. Falling back to one big file gets throttled by YouTube and stutters.
+                if (isStreamRefreshable(error.errorCode) && refreshStreams(position())) return;
                 if (adaptiveActive) {
                     // Adaptive stream rejected (e.g. codec): retry once with the single-file stream.
                     long position = position();

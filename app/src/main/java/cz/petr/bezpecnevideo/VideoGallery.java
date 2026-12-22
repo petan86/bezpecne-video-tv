@@ -31,6 +31,8 @@ final class VideoGallery extends RecyclerView {
     private final GalleryAdapter adapter = new GalleryAdapter();
     private String focusKey;
     private String listTitle = "Videa z povolených kanálů";
+    /** Videos the parent hid; they are never listed, whichever channel brings them. */
+    private java.util.function.Predicate<VideoStore.Video> hidden = video -> false;
 
     VideoGallery(Context context, View header, View footer, Consumer<VideoStore.Video> play,
                  Consumer<VideoStore.Video> options) {
@@ -52,11 +54,25 @@ final class VideoGallery extends RecyclerView {
 
     void addVideos(List<VideoStore.Video> additions, int priority) {
         for (VideoStore.Video video : additions) {
+            if (hidden.test(video)) continue;
             boolean exists = false;
             for (Item item : videos) if (item.video.id.equals(video.id)) { exists = true; break; }
             if (!exists) videos.add(new Item(video, priority));
         }
         videos.sort((a, b) -> Integer.compare(a.priority, b.priority));
+        rebuild();
+    }
+
+    void hideWhen(java.util.function.Predicate<VideoStore.Video> rule) {
+        hidden = rule == null ? video -> false : rule;
+        videos.removeIf(item -> hidden.test(item.video));
+        rebuild();
+    }
+
+    /** Removes one video from the list (and from "continue watching") right away. */
+    void removeVideo(String id) {
+        videos.removeIf(item -> item.video.id.equals(id));
+        continuing.removeIf(entry -> entry.video.id.equals(id));
         rebuild();
     }
 

@@ -82,12 +82,13 @@ background:rgba(0,0,0,.75);font-size:20px;line-height:34px;font-weight:700;color
 <label><input type="radio" name="profile" value="both"><span>Oběma</span></label>
 </div></fieldset>
 <button id="add" type="button">Povolit video</button>
+<button id="block" class="secondary" type="button">🚫 Skrýt toto video (i když je kanál povolený)</button>
 <button id="another" class="secondary" type="button" hidden>Přidat další</button>
 </section>
 <div id="status" role="status" aria-live="polite"></div>
 <p class="hint">TV a počítač musí být na stejné domácí síti. Přístup nemá časové omezení a zůstává aktivní, dokud běží aplikace v TV. Adresu nesdílejte mimo domácnost.</p>
 </main>
-<section class="manage wide"><h2>Povolený obsah</h2><p>Povolené kanály a ručně povolená videa. Odebrání se ihned uloží do TV.</p>
+<section class="manage wide"><h2>Povolený obsah</h2><p>Povolené kanály, ručně povolená videa a skrytá videa. Změny se ihned uloží do TV. Jedno video z povoleného kanálu skryjete vložením jeho odkazu nahoře nebo na TV podržením OK na videu.</p>
 <button id="refresh" class="secondary" type="button" style="max-width:520px">Obnovit seznam</button>
 <div id="managed"></div></section>
 </body></html>

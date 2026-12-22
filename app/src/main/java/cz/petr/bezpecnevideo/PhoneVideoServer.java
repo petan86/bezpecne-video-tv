@@ -34,6 +34,8 @@ final class PhoneVideoServer implements AutoCloseable {
         default boolean removeCategory(String profile, String categoryId) { return false; }
         /** Deletes a profile the parent created on the TV; the original profiles cannot be deleted. */
         default boolean removeProfile(String profile) { return false; }
+        /** Hides one video from a profile, even when its whole channel is allowed. */
+        default boolean blockVideo(String profile, String videoId, String title) { return false; }
     }
     /** Resolves a channel link (/channel/UC…, /@handle…) to its id and name. */
     interface ChannelLookup { VideoStore.Channel find(String link) throws Exception; }
@@ -144,12 +146,25 @@ final class PhoneVideoServer implements AutoCloseable {
                     if (administration == null) { respond(client, 404, "application/json", error("Správa není dostupná.")); return; }
                     String profile = data.optString("profile"), type = data.optString("type"), id = data.optString("id");
                     boolean validProfile = validProfile(profile);
-                    boolean validId = ("video".equals(type) && id.matches("[A-Za-z0-9_-]{11}"))
+                    boolean validId = (("video".equals(type) || "blocked".equals(type)) && id.matches("[A-Za-z0-9_-]{11}"))
                             || ("channel".equals(type) && id.matches("UC[A-Za-z0-9_-]{22}"));
                     if (!validProfile || !validId) { respond(client, 400, "application/json", error("Neplatná položka.")); return; }
                     boolean removed = administration.remove(profile, type, id);
                     respond(client, removed ? 200 : 500, "application/json",
                             removed ? new JSONObject().put("ok", true).toString() : error("Odebrání se nepodařilo."));
+                } else if ("/api/block".equals(request.path)) {
+                    if (administration == null) { respond(client, 404, "application/json", error("Správa není dostupná.")); return; }
+                    String profile = data.optString("profile"), id = data.optString("id"), title = data.optString("title").trim();
+                    if (!validProfile(profile) || !id.matches("[A-Za-z0-9_-]{11}") || title.length() > 180) {
+                        respond(client, 400, "application/json", error("Zkontrolujte video a vybraný profil.")); return;
+                    }
+                    boolean blocked;
+                    synchronized (lifecycle) {
+                        if (!isOpen()) { respond(client, 410, "application/json", error("Přístup skončil. Otevřete nový QR kód na TV.")); return; }
+                        blocked = administration.blockVideo(profile, id, title.isEmpty() ? "YouTube video " + id : title);
+                    }
+                    respond(client, blocked ? 200 : 500, "application/json",
+                            blocked ? new JSONObject().put("ok", true).toString() : error("Video se nepodařilo skrýt."));
                 } else if ("/api/category/create".equals(request.path)) {
                     if (administration == null) { respond(client, 404, "application/json", error("Správa není dostupná.")); return; }
                     String profile = data.optString("profile"), title = data.optString("title").trim();

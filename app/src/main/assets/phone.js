@@ -82,6 +82,7 @@ byId('lookup').addEventListener('submit', async event => {
         byId('recipientsLegend').textContent = channel ? 'Komu kanál povolit?' : 'Komu video povolit?';
         byId('add').textContent = channel ? 'Povolit celý kanál' : 'Povolit video';
         byId('add').disabled = false; byId('another').hidden = true;
+        byId('block').hidden = channel; byId('block').disabled = false;
         preview.hidden = false;
         message(data.warning || (channel ? 'Zkontroluj kanál a vyber, komu ho chceš povolit.'
             : 'Zkontroluj video a vyber, komu ho chceš povolit.'));
@@ -109,6 +110,21 @@ byId('add').addEventListener('click', async () => {
     }
     finally { byId('previewButton').disabled = false; urlInput.disabled = false; }
 });
+byId('block').addEventListener('click', async () => {
+    if (!selectedId || selectedType !== 'video') return;
+    const profile = document.querySelector('input[name=profile]:checked').value;
+    const targets = profile === 'both' ? ['matysek', 'filipek'] : [profile];
+    byId('block').disabled = true; byId('add').disabled = true;
+    message('Ukládám do TV…');
+    try {
+        for (const target of targets) await api('/api/block', {id: selectedId, title: byId('title').value.trim(), profile: target});
+        message('✓ Video je skryté ' + (names[profile] || profile) + '. Na TV se už nezobrazí, ani když je jeho kanál povolený.', 'success');
+        byId('another').hidden = false;
+        loadManaged();
+    } catch (error) {
+        message(error.message, 'error'); byId('block').disabled = false; byId('add').disabled = false;
+    }
+});
 byId('another').addEventListener('click', () => {
     selectedId = null; preview.hidden = true; urlInput.value = ''; message(''); urlInput.focus();
 });
@@ -125,7 +141,7 @@ function itemRow(profile, type, item) {
     }
     const name = item.title || item.id;
     let thumb;
-    if (type === 'video' && /^[A-Za-z0-9_-]{11}$/.test(item.id)) {
+    if ((type === 'video' || type === 'blocked') && /^[A-Za-z0-9_-]{11}$/.test(item.id)) {
         thumb = document.createElement('img');
         thumb.src = 'https://i.ytimg.com/vi/' + item.id + '/mqdefault.jpg';
         thumb.alt = ''; thumb.loading = 'lazy'; thumb.referrerPolicy = 'no-referrer';
@@ -148,6 +164,21 @@ function itemRow(profile, type, item) {
         catch (error) { message(error.message, 'error'); remove.disabled = false; tile.classList.remove('busy'); }
     });
     tile.append(label, remove); return tile;
+}
+function blockedRow(profile, item) {
+    const tile = itemRow(profile, 'blocked', item);
+    const remove = tile.querySelector('.remove');
+    const name = item.title || item.id;
+    const restore = remove.cloneNode(false); restore.textContent = '↩';
+    restore.title = 'Znovu povolit'; restore.setAttribute('aria-label', 'Znovu povolit: ' + name);
+    restore.addEventListener('click', async () => {
+        if (!confirm('Znovu povolit „' + name + '“? Pokud je jeho kanál povolený, video se dětem zase zobrazí.')) return;
+        restore.disabled = true; tile.classList.add('busy');
+        try { await api('/api/remove', {profile, type: 'blocked', id: item.id}); await loadManaged(); }
+        catch (error) { message(error.message, 'error'); restore.disabled = false; tile.classList.remove('busy'); }
+    });
+    remove.replaceWith(restore);
+    return tile;
 }
 function subheading(text) { const h = document.createElement('h4'); h.textContent = text; return h; }
 function emptyNote(text) { const p = document.createElement('p'); p.className = 'empty'; p.textContent = text; return p; }
@@ -242,6 +273,13 @@ async function loadManaged() {
             root.append(channelList);
             root.append(subheading('Povolená videa (' + videos.length + ')'));
             root.append(categoryBoard(profile, categories, videos));
+            const blocked = data[profile]?.blocked || [];
+            if (blocked.length) {
+                root.append(subheading('Skrytá videa (' + blocked.length + ')'));
+                const blockedList = document.createElement('div'); blockedList.className = 'profile-list';
+                for (const item of blocked) blockedList.append(blockedRow(profile, item));
+                root.append(blockedList);
+            }
         }
     } catch (error) { message(error.message, 'error'); }
     finally { byId('refresh').disabled = false; }

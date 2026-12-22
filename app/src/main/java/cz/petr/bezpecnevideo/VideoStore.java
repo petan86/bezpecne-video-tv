@@ -118,7 +118,7 @@ final class VideoStore {
         } catch (JSONException impossible) { return false; }
         prefs.edit().putString("custom_profiles", values.toString())
                 .remove("videos_" + id).remove("channels_" + id).remove("categories_" + id)
-                .remove("removed_builtin_" + id).apply();
+                .remove("removed_builtin_" + id).remove("blocked_videos_" + id).apply();
         return true;
     }
 
@@ -126,6 +126,8 @@ final class VideoStore {
         if (!validProfile(profile)) return false;
         String id = extractVideoId(url);
         if (id == null) return false;
+        // Allowing a video explicitly undoes an earlier hiding.
+        unblockVideo(profile, id);
         List<Video> current = videos(profile);
         for (Video video : current) if (video.id.equals(id)) return true;
         current.add(new Video(id, title.trim().isEmpty() ? "Povolené video" : title.trim()));
@@ -137,6 +139,53 @@ final class VideoStore {
         List<Video> current = videos(profile);
         current.removeIf(video -> video.id.equals(id));
         save(profile, current);
+    }
+
+    /** Videos the parent hid for this profile, e.g. one unwanted video of an otherwise allowed channel. */
+    List<Video> blockedVideos(String profile) {
+        List<Video> result = new ArrayList<>();
+        try {
+            JSONArray values = new JSONArray(prefs.getString("blocked_videos_" + profile, "[]"));
+            for (int i = 0; i < values.length(); i++) {
+                JSONObject item = values.getJSONObject(i);
+                result.add(new Video(item.getString("id"), item.optString("title", "Skryté video"), item.optString("channel", "")));
+            }
+        } catch (JSONException ignored) { }
+        return result;
+    }
+
+    boolean isVideoBlocked(String profile, String id) {
+        if (profile == null || id == null) return false;
+        for (Video video : blockedVideos(profile)) if (video.id.equals(id)) return true;
+        return false;
+    }
+
+    /** Hides one video from the profile; it is also removed from the profile's individually allowed videos. */
+    synchronized boolean blockVideo(String profile, Video video) {
+        if (!validProfile(profile) || video == null || !video.id.matches("[A-Za-z0-9_-]{11}")) return false;
+        removeVideo(profile, video.id);
+        List<Video> current = blockedVideos(profile);
+        for (Video blocked : current) if (blocked.id.equals(video.id)) return true;
+        current.add(video);
+        saveBlocked(profile, current);
+        return true;
+    }
+
+    synchronized void unblockVideo(String profile, String id) {
+        List<Video> current = blockedVideos(profile);
+        if (current.removeIf(video -> video.id.equals(id))) saveBlocked(profile, current);
+    }
+
+    private void saveBlocked(String profile, List<Video> videos) {
+        JSONArray values = new JSONArray();
+        for (Video video : videos) {
+            try {
+                JSONObject item = new JSONObject().put("id", video.id).put("title", video.title);
+                if (video.channelId != null && !video.channelId.isEmpty()) item.put("channel", video.channelId);
+                values.put(item);
+            } catch (JSONException ignored) { }
+        }
+        prefs.edit().putString("blocked_videos_" + profile, values.toString()).apply();
     }
 
     List<Category> categories(String profile) {

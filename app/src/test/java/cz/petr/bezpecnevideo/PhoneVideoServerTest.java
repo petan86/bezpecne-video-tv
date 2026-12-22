@@ -198,6 +198,40 @@ public class PhoneVideoServerTest {
                     .startsWith("HTTP/1.1 400"));
         }
     }
+    @Test public void parentCanHideAndRestoreOneVideo() throws Exception {
+        List<String> calls = new ArrayList<>();
+        PhoneVideoServer.Administration administration = new PhoneVideoServer.Administration() {
+            @Override public JSONObject list() { return new JSONObject(); }
+            @Override public boolean remove(String profile, String type, String id) {
+                calls.add("remove " + profile + ":" + type + ":" + id); return true;
+            }
+            @Override public boolean blockVideo(String profile, String videoId, String title) {
+                calls.add("block " + profile + ":" + videoId + ":" + title); return true;
+            }
+        };
+        try (PhoneVideoServer server = new PhoneVideoServer(InetAddress.getByName("127.0.0.1"), "", "",
+                id -> new JSONObject(), (profile, id, title) -> true, administration, 60000)) {
+            assertTrue(post(server, "/api/block", "{\"profile\":\"matysek\",\"id\":\"16LuvR2CARA\",\"title\":\"Nevhodné\"}")
+                    .startsWith("HTTP/1.1 200"));
+            assertTrue(post(server, "/api/block", "{\"profile\":\"matysek\",\"id\":\"16LuvR2CARA\"}")
+                    .startsWith("HTTP/1.1 200"));
+            assertTrue(post(server, "/api/block", "{\"profile\":\"matysek\",\"id\":\"bad\"}").startsWith("HTTP/1.1 400"));
+            assertTrue(post(server, "/api/block", "{\"profile\":\"nobody\",\"id\":\"16LuvR2CARA\"}").startsWith("HTTP/1.1 400"));
+            assertTrue(post(server, "/api/remove", "{\"profile\":\"matysek\",\"type\":\"blocked\",\"id\":\"16LuvR2CARA\"}")
+                    .startsWith("HTTP/1.1 200"));
+            assertTrue(post(server, "/api/remove", "{\"profile\":\"matysek\",\"type\":\"blocked\",\"id\":\"UC_F-J5mjvV80iU9NVz32alg\"}")
+                    .startsWith("HTTP/1.1 400"));
+            assertEquals(java.util.Arrays.asList("block matysek:16LuvR2CARA:Nevhodné",
+                    "block matysek:16LuvR2CARA:YouTube video 16LuvR2CARA",
+                    "remove matysek:blocked:16LuvR2CARA"), calls);
+        }
+    }
+    @Test public void onlyNetworkAndHttpErrorsRefreshStreams() {
+        assertTrue(NativeYouTubePlayer.isStreamRefreshable(2004)); // ERROR_CODE_IO_BAD_HTTP_STATUS (403)
+        assertTrue(NativeYouTubePlayer.isStreamRefreshable(2001)); // network connection failed
+        assertTrue(!NativeYouTubePlayer.isStreamRefreshable(4001)); // decoder init failed
+        assertTrue(!NativeYouTubePlayer.isStreamRefreshable(3001)); // malformed container
+    }
     @Test public void parserRejectsOversizedTruncatedAndAmbiguousRequests() {
         for (String headers : new String[]{"Content-Length: 9000\r\n", "Content-Length: 4\r\n",
                 "Content-Length: 0\r\nContent-Length: 1\r\n", "Transfer-Encoding: chunked\r\n"}) {

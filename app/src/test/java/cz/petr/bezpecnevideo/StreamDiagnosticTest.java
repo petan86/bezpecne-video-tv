@@ -38,18 +38,36 @@ public class StreamDiagnosticTest {
         var audio = info.getAudioStreams().stream()
                 .max(java.util.Comparator.comparingInt(org.schabi.newpipe.extractor.stream.AudioStream::getAverageBitrate))
                 .orElseThrow();
-        probe("video " + video.getResolution() + " " + video.getCodec(), video.getContent());
-        probe("audio " + audio.getCodec(), audio.getContent());
+        probe("video " + video.getResolution() + " " + video.getCodec(), video.getContent(), "bytes=0-1023");
+        probe("audio " + audio.getCodec(), audio.getContent(), "bytes=0-1023");
+        // YouTube may refuse later parts of a stream (HTTP 403) even when the start is served,
+        // which shows up on the TV as playback errors after a while.
+        long videoMiddle = contentLength(video.getContent()) / 2, audioMiddle = contentLength(audio.getContent()) / 2;
+        System.out.println("client " + parameter(video.getContent(), "c") + ", pot " + !parameter(video.getContent(), "pot").isEmpty()
+                + ", n " + parameter(video.getContent(), "n"));
+        System.out.println("video length " + 2 * videoMiddle + ", audio length " + 2 * audioMiddle);
+        probe("video middle", video.getContent(), "bytes=" + videoMiddle + "-" + (videoMiddle + 1023));
+        probe("audio middle", audio.getContent(), "bytes=" + audioMiddle + "-" + (audioMiddle + 1023));
     }
 
-    private static void probe(String label, String url) throws Exception {
+    private static String parameter(String url, String name) {
+        var matcher = java.util.regex.Pattern.compile("[?&]" + name + "=([^&]*)").matcher(url);
+        return matcher.find() ? matcher.group(1) : "";
+    }
+
+    private static long contentLength(String url) {
+        var matcher = java.util.regex.Pattern.compile("[?&]clen=(\\d+)").matcher(url);
+        return matcher.find() ? Long.parseLong(matcher.group(1)) : 2048;
+    }
+
+    private static void probe(String label, String url, String range) throws Exception {
         var connection = (java.net.HttpURLConnection) new java.net.URL(url).openConnection();
         connection.setConnectTimeout(15000);
         connection.setReadTimeout(20000);
         connection.setRequestProperty("User-Agent", ExtractorDownloader.USER_AGENT);
         connection.setRequestProperty("Referer", "https://www.youtube.com/");
         connection.setRequestProperty("Origin", "https://www.youtube.com");
-        connection.setRequestProperty("Range", "bytes=0-1023");
+        connection.setRequestProperty("Range", range);
         try {
             int status = connection.getResponseCode();
             System.out.println(label + " HTTP " + status);
