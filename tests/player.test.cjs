@@ -3,21 +3,23 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const script = fs.readFileSync('app/src/main/assets/player.js', 'utf8');
 function setup() {
-  let events, id = '', position = 0, duration = 600, paused = 0, now = 1000;
-  const loads = [];
+  let events, id = '', position = 0, duration = 600, paused = 0, now = 1000, fraction = 1, plays = 0, muted = false;
+  const loads = [], timers = [];
   const fake = {
     loadVideoById(args) { loads.push(args); id = args.videoId; position = args.startSeconds; },
-    stopVideo() { paused++; }, pauseVideo() { paused++; },
+    stopVideo() { paused++; }, pauseVideo() { paused++; }, playVideo() { plays++; },
+    mute() { muted = true; }, unMute() { muted = false; }, getVideoLoadedFraction() { return fraction; },
     getVideoData() { return {video_id: id}; },
     getCurrentTime() { return position; }, getDuration() { return duration; }
   };
-  const context = vm.createContext({Date: {now: () => now}, YT: {Player: function(_, config) { events = config.events; return fake; }}});
+  const context = vm.createContext({Date: {now: () => now}, setTimeout: fn => timers.push(fn), YT: {Player: function(_, config) { events = config.events; return fake; }}});
   vm.runInContext(script, context);
   context.onYouTubeIframeAPIReady();
   return {context, loads, ready: () => events.onReady(), playing: () => events.onStateChange({data: 1}),
     buffering: () => events.onStateChange({data: 3}), advance: ms => now += ms,
     ended: () => events.onStateChange({data: 0}), position: v => position = v, id: v => id = v,
-    paused: () => paused};
+    paused: () => paused, plays: () => plays, muted: () => muted, fraction: v => fraction = v,
+    tick: () => { const pending = timers.splice(0); pending.forEach(fn => fn()); return pending.length; }};
 }
 {
   const t = setup();
@@ -52,17 +54,47 @@ function setup() {
   assert.equal(t.loads.length, 0, 'closing before player ready must not start hidden playback');
   t.context.selectVideo('16LuvR2CARA', 250, 2);
   t.playing(); t.position(300);
+  assert.equal(t.paused(), 1, 'first frame is held for buffering');
+  assert.equal(t.plays(), 1, 'fully buffered video continues at once');
   const snapshot = t.context.playbackSnapshot(true);
   assert.equal(snapshot.session, 2);
   assert.equal(snapshot.position, 300);
-  assert.equal(t.paused(), 1);
-  t.playing();
-  assert.equal(t.paused(), 2, 'late playing event stays paused in background');
-  t.context.resumeTracking(); t.playing();
   assert.equal(t.paused(), 2);
+  t.playing();
+  assert.equal(t.paused(), 3, 'late playing event stays paused in background');
+  t.context.resumeTracking(); t.playing();
+  assert.equal(t.paused(), 3);
   t.ended();
   assert.equal(t.context.playbackSnapshot(false).ended, true);
   t.context.selectVideo('16LuvR2CARA', 0, 3);
   assert.equal(t.context.playbackSnapshot(false), null, 'new profile/session has no old completion state');
 }
-console.log('Player tests passed: resume, duplicate initialization, identity, delayed ready, pause, session isolation, completion.');
+{
+  const t = setup();
+  t.context.selectVideo('16LuvR2CARA', 0, 1); t.ready();
+  assert.equal(t.muted(), true, 'fresh load starts muted');
+  t.fraction(0.001); t.playing();
+  assert.equal(t.paused(), 1, 'first frame is held');
+  assert.equal(t.plays(), 0);
+  t.tick();
+  assert.equal(t.plays(), 0, 'still waiting for buffer');
+  t.fraction(0.01); t.tick();
+  assert.equal(t.plays(), 1, 'plays once 6 s are buffered ahead');
+  assert.equal(t.muted(), false, 'sound returns with playback');
+  t.playing();
+  assert.equal(t.paused(), 1, 'later playing events are not held again');
+}
+{
+  const t = setup();
+  t.context.selectVideo('16LuvR2CARA', 0, 1); t.ready();
+  t.fraction(0); t.playing(); t.advance(4000); t.tick();
+  assert.equal(t.plays(), 1, 'slow network does not hold the start longer than 4 s');
+}
+{
+  const t = setup();
+  t.context.selectVideo('16LuvR2CARA', 0, 1); t.ready();
+  t.fraction(0); t.playing(); t.context.togglePlayback();
+  assert.equal(t.plays(), 1, 'OK skips the wait');
+  assert.equal(t.tick(), 1); assert.equal(t.plays(), 1, 'pending check does not play twice');
+}
+console.log('Player tests passed: resume, duplicate initialization, identity, delayed ready, pause, session isolation, completion, smooth start.');

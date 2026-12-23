@@ -1,6 +1,24 @@
 var player, ready = false, wanted = null, startAt = 0, session = 0;
 var loadedSession = -1, played = false, finished = false, suspended = false;
 var bufferingSince = 0, recoveryCount = 0;
+// Smooth start: the first frames of a freshly loaded video are held (muted, paused) until a few
+// seconds are buffered ahead, so playback does not stutter while the stream warms up.
+var PRIME_AHEAD_SECONDS = 5, PRIME_MAX_WAIT_MS = 4000, PRIME_POLL_MS = 250;
+var primed = true, priming = false, primeStart = 0;
+
+function showWaiting(visible) {
+    if (typeof document === 'undefined') return;
+    var element = document.getElementById('wait');
+    if (element) element.style.display = visible ? 'flex' : 'none';
+}
+
+function startLoad(seconds) {
+    primed = false;
+    priming = false;
+    showWaiting(true);
+    player.mute();
+    player.loadVideoById({videoId: wanted, startSeconds: seconds});
+}
 
 function loadWanted() {
     if (!ready || !wanted || suspended || loadedSession === session) return;
@@ -9,7 +27,34 @@ function loadWanted() {
     finished = false;
     bufferingSince = 0;
     recoveryCount = 0;
-    player.loadVideoById({videoId: wanted, startSeconds: startAt});
+    startLoad(startAt);
+}
+
+function bufferedAhead() {
+    var fraction = player.getVideoLoadedFraction(), duration = player.getDuration(),
+        position = player.getCurrentTime();
+    if (!isFinite(fraction) || !isFinite(duration) || duration <= 0 || !isFinite(position)) return 0;
+    if (fraction >= 0.999) return Infinity;
+    return fraction * duration - position;
+}
+
+function finishPriming(play) {
+    if (!priming) return;
+    priming = false;
+    showWaiting(false);
+    player.unMute();
+    if (play && !suspended) player.playVideo();
+}
+
+function checkPriming(now) {
+    if (!priming) return false;
+    if (suspended) { finishPriming(false); return true; }
+    if (bufferedAhead() >= PRIME_AHEAD_SECONDS || now - primeStart >= PRIME_MAX_WAIT_MS) {
+        finishPriming(true);
+        return true;
+    }
+    setTimeout(function() { checkPriming(Date.now()); }, PRIME_POLL_MS);
+    return false;
 }
 
 function selectVideo(id, seconds, generation) {
@@ -17,7 +62,7 @@ function selectVideo(id, seconds, generation) {
     startAt = Math.max(0, Number(seconds) || 0);
     session = generation;
     suspended = false;
-    if (!id) { if (ready) player.stopVideo(); return; }
+    if (!id) { if (ready) { finishPriming(false); player.stopVideo(); } return; }
     loadWanted();
 }
 
@@ -32,7 +77,7 @@ function playbackSnapshot(pause) {
             result = {id: wanted, session: session, position: position, duration: duration, ended: finished};
         }
     }
-    if (pause) player.pauseVideo();
+    if (pause) { finishPriming(false); player.pauseVideo(); }
     return result;
 }
 
@@ -46,7 +91,7 @@ function recoverStalledPlayback(now) {
     if (!data || data.video_id !== wanted || !isFinite(position)) return false;
     recoveryCount++;
     bufferingSince = 0;
-    player.loadVideoById({videoId: wanted, startSeconds: Math.max(0, position - 2)});
+    startLoad(Math.max(0, position - 2));
     return true;
 }
 
@@ -55,6 +100,7 @@ function resumeTracking() { suspended = false; }
 // Remote control: the app forwards D-pad keys here, the YouTube player itself is never covered.
 function togglePlayback() {
     if (!ready) return;
+    if (priming) { finishPriming(true); return; }
     if (player.getPlayerState() === 1) player.pauseVideo(); else player.playVideo();
 }
 
@@ -70,7 +116,7 @@ function seekBy(seconds) {
 function onYouTubeIframeAPIReady() {
     player = new YT.Player('player', {
         width: '100%', height: '100%',
-        playerVars: {playsinline: 1, rel: 0, hl: 'cs', cc_load_policy: 0,
+        playerVars: {playsinline: 1, rel: 0, hl: 'cs', cc_load_policy: 0, iv_load_policy: 3,
             origin: 'https://cz.petr.bezpecnevideo.app'},
         events: {
             onReady: function() { ready = true; loadWanted(); },
@@ -82,6 +128,14 @@ function onYouTubeIframeAPIReady() {
                 if (event.data === 1) bufferingSince = 0;
                 if (event.data === 3 && !bufferingSince) bufferingSince = Date.now();
                 if (event.data === 0 && played) finished = true;
+                if (event.data === 1 && !primed) {
+                    // First frame of a fresh load: hold it until enough is buffered ahead.
+                    primed = true;
+                    priming = true;
+                    primeStart = Date.now();
+                    player.pauseVideo();
+                    checkPriming(primeStart);
+                }
             }
         }
     });

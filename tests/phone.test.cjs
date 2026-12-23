@@ -9,10 +9,12 @@ function setup(hasToken = true, direct = false, list = null) {
         addEventListener(event, fn) { this.events[event] = fn; }, append(...children) { this.children = (this.children || []).concat(children); },
         scrollIntoView() {}, focus() {}
     }]));
-    const selectedProfile = {value: 'filipek'}, requests = [], stored = new Map();
+    const selectedProfile = {value: 'filipek', focus() {}}, requests = [], stored = new Map();
     let fail = false;
     const context = vm.createContext({document: {getElementById: id => nodes.get(id), querySelector: () => selectedProfile,
-        createElement: () => ({events: {}, addEventListener(event, fn) { this.events[event] = fn; }, append(...children) { this.children = children; }})},
+        createElement: () => ({events: {}, attributes: {}, addEventListener(event, fn) { this.events[event] = fn; },
+            setAttribute(name, value) { this.attributes[name] = value; },
+            append(...children) { this.children = (this.children || []).concat(children); }})},
         location: {hash: hasToken ? '#' + 'a'.repeat(32) : ''}, history: {replaceState() {}},
         sessionStorage: {setItem: (k, v) => stored.set(k, v), getItem: k => stored.get(k)},
         setTimeout, clearTimeout, AbortController, TypeError, Set, confirm: () => true,
@@ -72,11 +74,17 @@ function setup(hasToken = true, direct = false, list = null) {
     const custom = setup(true, false, {profiles: [{id: 'matysek', name: 'Matýsek', emoji: '🦊'},
         {id: 'p0a1b2c3d4e5f', name: 'Anička', emoji: '🦄', custom: true}], matysek: {}, p0a1b2c3d4e5f: {}});
     await new Promise(resolve => setTimeout(resolve, 0));
-    const headings = (custom.nodes.get('managed').children || []).filter(node => node.textContent && node.textContent.includes(' '));
+    const tabs = (custom.nodes.get('managed').children || []).find(node => node.className === 'tabs').children;
+    assert.equal(tabs.length, 2, 'one tab per profile');
+    assert.equal(tabs[0].attributes['aria-selected'], 'true', 'first profile is open by default');
+    const ownHeading = (custom.nodes.get('managed').children || []).find(node => node.className === 'panel-title');
+    assert.equal((ownHeading.children || []).length, 0, 'original profile cannot be deleted');
+    tabs[1].events.click();
+    const headings = (custom.nodes.get('managed').children || []).filter(node => node.className === 'panel-title');
     const buttons = headings.flatMap(node => node.children || []).filter(node => node.textContent === 'Smazat profil');
     assert.equal(buttons.length, 1, 'only the profile created on the TV can be deleted');
     await buttons[0].events.click();
     const removal = custom.requests.find(request => request.path === '/api/profile/remove');
     assert.equal(JSON.parse(removal.body).profile, 'p0a1b2c3d4e5f');
-    console.log('Phone UI tests passed: profile removal, preview, channel link, explicit profile, authorization, reset, missing session, network error.');
+    console.log('Phone UI tests passed: profile tabs, profile removal, preview, channel link, explicit profile, authorization, reset, missing session, network error.');
 })().catch(error => { console.error(error); process.exitCode = 1; });

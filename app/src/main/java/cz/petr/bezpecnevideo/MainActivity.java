@@ -204,6 +204,8 @@ public final class MainActivity extends Activity {
     }
 
     private void showLibrary() {
+        // With the YouTube player chosen, load it in the background now so the first video starts at once.
+        if (prefersFallbackPlayer()) ensureFallbackPlayer();
         List<VideoStore.Video> videos = new ArrayList<>();
         if (activeChannelFilter == null) videos.addAll(store.videos(activeProfile));
         else if (activeChannelFilter.startsWith("category:")) {
@@ -560,6 +562,7 @@ public final class MainActivity extends Activity {
         retainedLibrary = root.getChildAt(0);
         requestedVideo = video.id;
         PlaybackSession captured = playbackSession;
+        if (prefersFallbackPlayer()) { showIframeFallback(captured, false); return; }
         nativePlayer = new NativeYouTubePlayer(this, video.id, playbackSession.start,
                 new NativeYouTubePlayer.Listener() {
                 @Override public void onProgress(double position, double duration, boolean ended) {
@@ -568,7 +571,7 @@ public final class MainActivity extends Activity {
                 }
                 @Override public void onError(String detail) {
                     if (captured.generation == playbackGeneration && nativePlayer != null)
-                        showIframeFallback(captured);
+                        showIframeFallback(captured, true);
                 }
                 @Override public void onEnded() {
                     if (captured.generation == playbackGeneration && nativePlayer != null) offerNextVideo(captured);
@@ -600,22 +603,40 @@ public final class MainActivity extends Activity {
         });
     }
 
-    private void showIframeFallback(PlaybackSession captured) {
+    /** Parent's choice in Správce: always play in the YouTube (IFrame) player instead of the native one. */
+    private boolean prefersFallbackPlayer() {
+        return getSharedPreferences(PLAYER_PREFS, MODE_PRIVATE).getBoolean(PREFER_FALLBACK, false);
+    }
+
+    private static final String PLAYER_PREFS = "player", PREFER_FALLBACK = "preferFallback";
+
+    /**
+     * Creates the YouTube (IFrame) player page once and keeps it for the app's lifetime, so the
+     * YouTube script and player are already loaded when the next video starts.
+     */
+    private void ensureFallbackPlayer() {
+        if (retainedPlayer != null) return;
+        retainedPlayer = configuredWebView();
+        retainedPlayer.setWebViewClient(new WebViewClient() {
+            @Override public void onPageFinished(WebView view, String url) { syncPlayer(); }
+        });
+        String html = "<!doctype html><html><head><meta name='referrer' content='strict-origin-when-cross-origin'>"
+                + "<meta name='viewport' content='width=device-width,initial-scale=1'>"
+                + "<link rel='preconnect' href='https://www.youtube.com'><link rel='preconnect' href='https://i.ytimg.com'>"
+                + "<link rel='preconnect' href='https://www.google.com'>"
+                + "<style>html,body,#player,iframe{width:100%;height:100%;margin:0;border:0;background:#000;overflow:hidden}"
+                + "#wait{position:fixed;inset:0;display:none;align-items:center;justify-content:center;background:#000;"
+                + "color:#fff;font:28px sans-serif;pointer-events:none}</style>"
+                + "</head><body><div id='player'></div><div id='wait'>Načítám video…</div><script>" + playerScript()
+                + "</script><script src='https://www.youtube.com/iframe_api'></script></body></html>";
+        retainedPlayer.loadDataWithBaseURL("https://cz.petr.bezpecnevideo.app/", html, "text/html", "UTF-8", null);
+    }
+
+    private void showIframeFallback(PlaybackSession captured, boolean nativeFailed) {
         playbackHandler.removeCallbacks(progressPoll);
         if (nativePlayer != null) { nativePlayer.release(); nativePlayer = null; }
         requestedVideo = captured.video.id;
-        if (retainedPlayer == null) {
-            retainedPlayer = configuredWebView();
-            retainedPlayer.setWebViewClient(new WebViewClient() {
-                @Override public void onPageFinished(WebView view, String url) { syncPlayer(); }
-            });
-            String html = "<!doctype html><html><head><meta name='referrer' content='strict-origin-when-cross-origin'>"
-                    + "<meta name='viewport' content='width=device-width,initial-scale=1'>"
-                    + "<style>html,body,#player,iframe{width:100%;height:100%;margin:0;border:0;background:#000;overflow:hidden}</style>"
-                    + "</head><body><div id='player'></div><script>" + playerScript()
-                    + "</script><script src='https://www.youtube.com/iframe_api'></script></body></html>";
-            retainedPlayer.loadDataWithBaseURL("https://cz.petr.bezpecnevideo.app/", html, "text/html", "UTF-8", null);
-        }
+        ensureFallbackPlayer();
         webView = retainedPlayer;
         if (webView.getParent() instanceof ViewGroup) ((ViewGroup) webView.getParent()).removeView(webView);
         webView.onResume(); syncPlayer();
@@ -624,7 +645,8 @@ public final class MainActivity extends Activity {
         // Keep the TV awake while the fallback player is shown (screensaver would stop it after ~5 min).
         shell.setKeepScreenOn(true);
         render(shell); playbackHandler.postDelayed(progressPoll, 1000);
-        Toast.makeText(this, "Nativní stream nebyl dostupný, používám záložní přehrávač.", Toast.LENGTH_LONG).show();
+        if (nativeFailed)
+            Toast.makeText(this, "Nativní stream nebyl dostupný, používám záložní přehrávač.", Toast.LENGTH_LONG).show();
     }
 
     /** Left/right hold in the fallback player: when it started (0 = not held) and when it last seeked. */
@@ -921,9 +943,19 @@ public final class MainActivity extends Activity {
         Button sync = button(paired ? "📺  Propojeno s TV" : devices > 0 ? "🔗  Propojená zařízení (" + devices + ")" : "📺  Propojit s TV", NAVY);
         sync.setOnClickListener(v -> { if (!paired && devices > 0) manageSyncedDevices(); else syncWithTv(); });
         if (!paired && devices > 0) sync.setOnLongClickListener(v -> { syncWithTv(); return true; });
-        for (Button small : new Button[]{hidden, sync, pin}) {
-            LinearLayout.LayoutParams smallSize = new LinearLayout.LayoutParams(dp(260), dp(52));
-            smallSize.setMargins(dp(10), 0, dp(10), 0);
+        Button playerChoice = button(playerChoiceLabel(), NAVY);
+        playerChoice.setOnClickListener(v -> {
+            boolean fallback = !prefersFallbackPlayer();
+            getSharedPreferences(PLAYER_PREFS, MODE_PRIVATE).edit().putBoolean(PREFER_FALLBACK, fallback).apply();
+            playerChoice.setText(playerChoiceLabel());
+            Toast.makeText(this, fallback
+                    ? "Videa se budou přehrávat v přehrávači YouTube (záložním)."
+                    : "Videa se budou přehrávat v nativním přehrávači; při potížích se přepne na záložní.",
+                    Toast.LENGTH_LONG).show();
+        });
+        for (Button small : new Button[]{hidden, sync, pin, playerChoice}) {
+            LinearLayout.LayoutParams smallSize = new LinearLayout.LayoutParams(dp(215), dp(52));
+            smallSize.setMargins(dp(6), 0, dp(6), 0);
             smallActions.addView(small, smallSize);
         }
         LinearLayout.LayoutParams rowSize = new LinearLayout.LayoutParams(-1, -2);
@@ -937,6 +969,10 @@ public final class MainActivity extends Activity {
         content.addView(info, wide());
         render(scroll(content));
         add.requestFocus();
+    }
+
+    private String playerChoiceLabel() {
+        return prefersFallbackPlayer() ? "▶  Přehrávač: YouTube" : "▶  Přehrávač: nativní";
     }
 
     /** New parent PIN, typed twice. The parent area is already unlocked by the current PIN. */
@@ -1051,6 +1087,19 @@ public final class MainActivity extends Activity {
                             if (profile.equals(activeProfile) && currentGallery != null) currentGallery.removeVideo(videoId);
                         });
                         return blocked;
+                    }
+                    @Override public JSONObject channelVideos(String profile, String channelId, String pageToken) throws Exception {
+                        String title = null;
+                        for (String[] builtIn : builtInChannels(profile))
+                            if (builtIn[0].equals(channelId) && builtIn(profile, channelId)) title = builtIn[1];
+                        for (VideoStore.Channel channel : store.channels(profile))
+                            if (channel.id.equals(channelId)) title = channel.title;
+                        if (title == null) return null;
+                        ChannelCatalog.Page page = catalog.load(store.apiKey(), channelId, title, pageToken);
+                        JSONArray videos = new JSONArray();
+                        for (VideoStore.Video video : page.videos)
+                            videos.put(new JSONObject().put("id", video.id).put("title", video.title.split("  •  ", 2)[0]));
+                        return new JSONObject().put("videos", videos).put("next", page.next);
                     }
                     @Override public String createCategory(String profile, String title) {
                         return store.addCategory(profile, title);
@@ -1311,7 +1360,8 @@ public final class MainActivity extends Activity {
         view.getSettings().setCacheMode(WebSettings.LOAD_DEFAULT);
         view.getSettings().setMediaPlaybackRequiresUserGesture(false);
         view.getSettings().setOffscreenPreRaster(true);
-        view.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+        // No extra hardware layer: it makes every video frame go through an offscreen copy, which
+        // stutters on TV hardware. The window is hardware accelerated already.
         CookieManager.getInstance().setAcceptThirdPartyCookies(view, true);
         view.setWebViewClient(new WebViewClient() {
             @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest request) { return false; }

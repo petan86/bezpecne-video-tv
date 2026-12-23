@@ -197,7 +197,16 @@ final class NativeYouTubePlayer extends FrameLayout {
         loader.execute(() -> {
             try {
                 initializeExtractor();
-                StreamInfo info = StreamInfo.getInfo("https://www.youtube.com/watch?v=" + videoId);
+                StreamInfo info;
+                try {
+                    info = StreamInfo.getInfo("https://www.youtube.com/watch?v=" + videoId);
+                } catch (Exception firstAttempt) {
+                    // YouTube now and then refuses one extraction (rate limit, changed player script);
+                    // a second try a moment later usually works, so try once more before giving up.
+                    if (Thread.currentThread().isInterrupted()) throw firstAttempt;
+                    Thread.sleep(800);
+                    info = StreamInfo.getInfo("https://www.youtube.com/watch?v=" + videoId);
+                }
                 audios = new ArrayList<>(info.getAudioStreams());
                 audios.removeIf(stream -> !stream.isUrl() || stream.getContent().isEmpty());
                 audios.sort(AudioPreference.ORDER);

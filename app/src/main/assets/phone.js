@@ -141,7 +141,7 @@ function itemRow(profile, type, item) {
     }
     const name = item.title || item.id;
     let thumb;
-    if ((type === 'video' || type === 'blocked') && /^[A-Za-z0-9_-]{11}$/.test(item.id)) {
+    if ((type === 'video' || type === 'blocked' || type === 'channel-video') && /^[A-Za-z0-9_-]{11}$/.test(item.id)) {
         thumb = document.createElement('img');
         thumb.src = 'https://i.ytimg.com/vi/' + item.id + '/mqdefault.jpg';
         thumb.alt = ''; thumb.loading = 'lazy'; thumb.referrerPolicy = 'no-referrer';
@@ -255,36 +255,135 @@ function channelCard(profile, item) {
     }
     return card;
 }
+let managedData = null, selectedTab = '';
+try { selectedTab = sessionStorage.getItem('profileTab') || ''; } catch (_) { }
+/** Loaded pages of channel videos, kept while switching tabs: key "profile:channel". */
+const channelPages = new Map();
+function channelVideoTile(profile, item, blockedIds, onHidden) {
+    const tile = itemRow(profile, 'channel-video', item);
+    tile.draggable = false;
+    const remove = tile.querySelector('.remove');
+    const name = item.title || item.id;
+    const hide = remove.cloneNode(false); hide.textContent = '🚫'; hide.classList.add('hide');
+    hide.title = 'Skrýt toto video'; hide.setAttribute('aria-label', 'Skrýt video: ' + name);
+    hide.addEventListener('click', async () => {
+        if (!confirm('Skrýt „' + name + '“? Video se na TV přestane zobrazovat, i když je kanál povolený. Vrátit jde v části Skrytá videa.')) return;
+        hide.disabled = true; tile.classList.add('busy');
+        try { await api('/api/block', {id: item.id, title: name, profile}); blockedIds.add(item.id); onHidden(); }
+        catch (error) { message(error.message, 'error'); hide.disabled = false; tile.classList.remove('busy'); }
+    });
+    remove.replaceWith(hide);
+    return tile;
+}
+function channelVideosColumn(profile, channel, blockedIds) {
+    const column = document.createElement('section'); column.className = 'category channel-videos';
+    const header = document.createElement('div'); header.className = 'category-header';
+    const heading = document.createElement('h5'); heading.textContent = '📺 ' + (channel.title || channel.id);
+    const count = document.createElement('small'); heading.append(count);
+    header.append(heading);
+    const list = document.createElement('div'); list.className = 'profile-list category-videos';
+    const more = document.createElement('button'); more.type = 'button'; more.className = 'more'; more.hidden = true;
+    const key = profile + ':' + channel.id;
+    const draw = () => {
+        const page = channelPages.get(key);
+        list.textContent = '';
+        if (!page) { list.append(emptyNote('Načítám videa z kanálu…')); return; }
+        const visible = page.videos.filter(video => !blockedIds.has(video.id));
+        count.textContent = '(' + visible.length + (page.next ? '+' : '') + ' videí)';
+        if (!visible.length) list.append(emptyNote(page.error || 'Kanál zatím nemá žádná veřejná videa.'));
+        for (const video of visible) list.append(channelVideoTile(profile, video, blockedIds, draw));
+        more.hidden = !page.next && !page.error;
+        more.textContent = page.error ? 'Zkusit znovu' : 'Načíst další videa';
+    };
+    const load = async () => {
+        const page = channelPages.get(key);
+        more.disabled = true; more.textContent = 'Načítám…';
+        try {
+            const data = await api('/api/channel/videos', {profile, channel: channel.id, token: page && !page.error ? page.next : ''});
+            const known = page && !page.error ? page.videos : [];
+            const ids = new Set(known.map(video => video.id));
+            channelPages.set(key, {videos: known.concat((data.videos || []).filter(video => !ids.has(video.id))), next: data.next || ''});
+        } catch (error) {
+            if (!page || page.error) channelPages.set(key, {videos: [], next: '', error: error.message});
+            else message(error.message, 'error');
+        } finally { more.disabled = false; draw(); }
+    };
+    more.addEventListener('click', load);
+    column.append(header, list, more);
+    draw();
+    return {column, ready: channelPages.has(key) ? null : load};
+}
+function profileTabs(root) {
+    const tabs = document.createElement('div'); tabs.className = 'tabs'; tabs.setAttribute('role', 'tablist');
+    for (const [profile, name] of profiles) {
+        const tab = document.createElement('button'); tab.type = 'button'; tab.className = 'tab';
+        tab.setAttribute('role', 'tab'); tab.setAttribute('aria-selected', String(profile === selectedTab));
+        const info = managedData[profile] || {};
+        tab.textContent = name;
+        const counts = document.createElement('small');
+        counts.textContent = (info.videos || []).length + ' videí · ' + (info.channels || []).length + ' kanálů';
+        tab.append(counts);
+        tab.addEventListener('click', () => {
+            selectedTab = profile;
+            try { sessionStorage.setItem('profileTab', profile); } catch (_) { }
+            renderManaged();
+            document.querySelector('.tab[aria-selected=true]')?.focus();
+        });
+        tabs.append(tab);
+    }
+    root.append(tabs);
+}
+function renderManaged() {
+    const root = byId('managed'); root.textContent = '';
+    if (!managedData || !profiles.length) return;
+    if (!profiles.some(([id]) => id === selectedTab)) selectedTab = profiles[0][0];
+    profileTabs(root);
+    const profile = selectedTab, name = profiles.find(([id]) => id === profile)[1];
+    const data = managedData[profile] || {};
+    const heading = document.createElement('h3'); heading.className = 'panel-title'; heading.textContent = name;
+    if (customProfiles.has(profile)) heading.append(profileRemoveButton(profile, name));
+    root.append(heading);
+    const channels = data.channels || [], videos = data.videos || [], categories = data.categories || [];
+    const blocked = data.blocked || [];
+    root.append(subheading('Povolené kanály (' + channels.length + ')'));
+    const channelList = document.createElement('div'); channelList.className = 'channel-list';
+    if (!channels.length) channelList.append(emptyNote('Žádné povolené kanály.'));
+    for (const item of channels) channelList.append(channelCard(profile, item));
+    root.append(channelList);
+    root.append(subheading('Ručně povolená videa (' + videos.length + ')'));
+    root.append(categoryBoard(profile, categories, videos));
+    if (channels.length) {
+        root.append(subheading('Videa z povolených kanálů'));
+        const board = document.createElement('div'); board.className = 'category-board';
+        const blockedIds = new Set(blocked.map(item => item.id));
+        const pending = [];
+        for (const channel of channels) {
+            const {column, ready} = channelVideosColumn(profile, channel, blockedIds);
+            board.append(column);
+            if (ready) pending.push(ready);
+        }
+        root.append(board);
+        // One channel at a time: the TV answers only a few requests at once.
+        (async () => { for (const load of pending) { if (selectedTab !== profile) return; await load(); } })();
+    }
+    if (blocked.length) {
+        root.append(subheading('Skrytá videa (' + blocked.length + ')'));
+        const blockedList = document.createElement('div'); blockedList.className = 'profile-list';
+        for (const item of blocked) blockedList.append(blockedRow(profile, item));
+        root.append(blockedList);
+    }
+}
 async function loadManaged() {
     if (!token) return;
-    const root = byId('managed'); byId('refresh').disabled = true;
+    byId('refresh').disabled = true;
     try {
-        const data = await api('/api/list', {}); root.textContent = '';
-        showProfiles(data.profiles);
-        for (const [profile, name] of profiles) {
-            const heading = document.createElement('h3'); heading.textContent = name;
-            if (customProfiles.has(profile)) heading.append(profileRemoveButton(profile, name));
-            root.append(heading);
-            const channels = data[profile]?.channels || [], videos = data[profile]?.videos || [], categories = data[profile]?.categories || [];
-            root.append(subheading('Povolené kanály (' + channels.length + ')'));
-            const channelList = document.createElement('div'); channelList.className = 'channel-list';
-            if (!channels.length) channelList.append(emptyNote('Žádné povolené kanály.'));
-            for (const item of channels) channelList.append(channelCard(profile, item));
-            root.append(channelList);
-            root.append(subheading('Povolená videa (' + videos.length + ')'));
-            root.append(categoryBoard(profile, categories, videos));
-            const blocked = data[profile]?.blocked || [];
-            if (blocked.length) {
-                root.append(subheading('Skrytá videa (' + blocked.length + ')'));
-                const blockedList = document.createElement('div'); blockedList.className = 'profile-list';
-                for (const item of blocked) blockedList.append(blockedRow(profile, item));
-                root.append(blockedList);
-            }
-        }
+        managedData = await api('/api/list', {});
+        showProfiles(managedData.profiles);
+        renderManaged();
     } catch (error) { message(error.message, 'error'); }
     finally { byId('refresh').disabled = false; }
 }
-byId('refresh').addEventListener('click', loadManaged);
+byId('refresh').addEventListener('click', () => { channelPages.clear(); loadManaged(); });
 if (!token) {
     byId('previewButton').disabled = true;
     message('Nejprve v rodičovské správě na TV otevři „Přidat video z mobilu“ a naskenuj QR kód.', 'error');

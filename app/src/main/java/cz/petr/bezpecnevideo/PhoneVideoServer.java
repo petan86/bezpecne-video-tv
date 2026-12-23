@@ -37,6 +37,11 @@ final class PhoneVideoServer implements AutoCloseable {
         default boolean removeProfile(String profile) { return false; }
         /** Hides one video from a profile, even when its whole channel is allowed. */
         default boolean blockVideo(String profile, String videoId, String title) { return false; }
+        /**
+         * One page of an allowed channel's public videos: {"videos": [{"id", "title"}], "next": token}.
+         * Null when the channel is not allowed for the profile.
+         */
+        default JSONObject channelVideos(String profile, String channelId, String pageToken) throws Exception { return null; }
     }
     /** Resolves a channel link (/channel/UC…, /@handle…) to its id and name. */
     interface ChannelLookup { VideoStore.Channel find(String link) throws Exception; }
@@ -186,6 +191,17 @@ final class PhoneVideoServer implements AutoCloseable {
                     }
                     respond(client, blocked ? 200 : 500, "application/json",
                             blocked ? new JSONObject().put("ok", true).toString() : error("Video se nepodařilo skrýt."));
+                } else if ("/api/channel/videos".equals(request.path)) {
+                    if (administration == null) { respond(client, 404, "application/json", error("Správa není dostupná.")); return; }
+                    String profile = data.optString("profile"), channel = data.optString("channel"), page = data.optString("token");
+                    if (!validProfile(profile) || !channel.matches("UC[A-Za-z0-9_-]{22}") || page.length() > 4096) {
+                        respond(client, 400, "application/json", error("Neplatný kanál.")); return;
+                    }
+                    JSONObject videos;
+                    try { videos = administration.channelVideos(profile, channel, page); }
+                    catch (Exception failed) { respond(client, 502, "application/json", error("Videa kanálu se nepodařilo načíst z YouTube. Zkuste to znovu.")); return; }
+                    respond(client, videos == null ? 404 : 200, "application/json",
+                            videos == null ? error("Kanál není pro tento profil povolený.") : videos.toString());
                 } else if ("/api/category/create".equals(request.path)) {
                     if (administration == null) { respond(client, 404, "application/json", error("Správa není dostupná.")); return; }
                     String profile = data.optString("profile"), title = data.optString("title").trim();
