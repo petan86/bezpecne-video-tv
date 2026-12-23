@@ -1097,10 +1097,14 @@ public final class MainActivity extends Activity {
             retainedPlayer.addJavascriptInterface(new PlayerBridge(), "BVPlayer");
             retainedPlayer.setWebViewClient(new WebViewClient() {
                 @Override public void onPageFinished(WebView view, String url) { syncPlayer(); }
-                // The player page never leaves: a tap on the YouTube logo, a title or a suggestion
-                // must not open youtube.com (search, recommendations) inside the app.
+                // The player page never leaves: youtube.com (search, recommendations) never opens inside
+                // the app. A tap on the YouTube logo or "Watch on YouTube" asks for the parent PIN and then
+                // opens the video outside, in the YouTube app or the browser.
                 @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest request) {
-                    return request.isForMainFrame() || !allowedPlayerFrame(request.getUrl());
+                    if (!request.isForMainFrame() && allowedPlayerFrame(request.getUrl())) return false;
+                    android.net.Uri outside = youTubeLink(request.getUrl());
+                    if (outside != null) v.post(() -> openOnYouTube(outside));
+                    return true;
                 }
                 @Override public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
                     if (url != null && !url.startsWith(PLAYER_ORIGIN) && !url.startsWith("about:") && !url.startsWith("data:")) {
@@ -1137,6 +1141,44 @@ public final class MainActivity extends Activity {
     }
 
     private static final String PLAYER_ORIGIN = "https://cz.petr.bezpecnevideo.app/";
+
+    /** A youtube.com or youtu.be address to open outside the app, or null for anything else. */
+    static android.net.Uri youTubeLink(android.net.Uri url) {
+        if (url == null || !"https".equals(url.getScheme())) return null;
+        String host = url.getHost() == null ? "" : url.getHost().toLowerCase(java.util.Locale.ROOT);
+        String path = url.getPath() == null ? "" : url.getPath();
+        boolean nocookie = host.equals("www.youtube-nocookie.com") || host.equals("youtube-nocookie.com");
+        if (nocookie || host.equals("www.youtube.com") || host.equals("youtube.com") || host.equals("m.youtube.com")) {
+            // The embed's own address becomes the normal video page.
+            if (path.startsWith("/embed/") && path.length() > 7)
+                return android.net.Uri.parse("https://www.youtube.com/watch?v=" + android.net.Uri.encode(path.substring(7)));
+            return nocookie ? null : url;
+        }
+        return host.equals("youtu.be") ? url : null;
+    }
+
+    /** When the PIN for an outside YouTube link was last asked, so one tap asks only once. */
+    private long outsideLinkAsked;
+
+    /** YouTube logo / "Watch on YouTube" in the player: pause, ask for the parent PIN, open outside the app. */
+    private void openOnYouTube(android.net.Uri link) {
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (now - outsideLinkAsked < 2000 || webView == null || !store.hasPin()) return;
+        outsideLinkAsked = now;
+        webView.evaluateJavascript("try{player.pauseVideo()}catch(e){}", null);
+        pinPad(L.t("Otevřít v YouTube?", "Open in YouTube?"),
+                L.t("Video se otevře mimo Bezpečné video. Zadejte rodičovský PIN.", "The video opens outside Safe Video. Enter the parent PIN."),
+                true, value -> {
+                    if (!store.checkPin(value)) return L.t("Nesprávný PIN, zkuste to znovu.", "Wrong PIN, try again.");
+                    try {
+                        startActivity(new android.content.Intent(android.content.Intent.ACTION_VIEW, link)
+                                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK));
+                    } catch (android.content.ActivityNotFoundException none) {
+                        Toast.makeText(this, L.t("Na zařízení není aplikace YouTube ani prohlížeč.", "No YouTube app or browser on this device."), Toast.LENGTH_LONG).show();
+                    }
+                    return null;
+                });
+    }
 
     /** Frames inside the player page: only the embedded YouTube player itself (and its helpers). */
     private static boolean allowedPlayerFrame(android.net.Uri url) {
@@ -1179,11 +1221,13 @@ public final class MainActivity extends Activity {
      * same gallery and start it after a short countdown.
      */
     private void offerNextVideo(PlaybackSession captured) {
-        if (captured.profile == null || !(retainedLibrary instanceof VideoGallery) || !captured.profile.equals(activeProfile)) return;
+        // The player never stays on YouTube's end screen (suggestions of other videos): it is replaced
+        // by our "next video" screen, or closed back to the list of allowed videos.
+        if (captured.profile == null || !(retainedLibrary instanceof VideoGallery) || !captured.profile.equals(activeProfile)) { closePlayer(); return; }
         VideoGallery gallery = (VideoGallery) retainedLibrary;
         VideoStore.Video next = gallery.nextAfter(captured.video.id);
         while (next != null && !isVideoAllowed(captured.profile, next)) next = gallery.nextAfter(next.id);
-        if (next == null) return;
+        if (next == null) { closePlayer(); return; }
         VideoStore.Video chosen = next;
         LinearLayout screen = page();
         screen.setGravity(Gravity.CENTER);
