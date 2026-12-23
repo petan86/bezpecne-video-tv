@@ -31,11 +31,16 @@ import java.util.concurrent.Executors;
 public final class LanService extends Service {
     /** Told on the main thread when the PC page deleted a profile, so an open screen can leave it. */
     interface ProfileListener { void profileRemoved(String profile); }
+    /** Told on the main thread when the PC page or a paired tablet changed the library. */
+    interface LibraryListener { void libraryChanged(); }
 
     private static final String CHANNEL = "lan";
     private static final long NETWORK_CHECK_MS = 60_000, RETRY_MS = 5_000;
     private static volatile PhoneVideoServer server;
     private static volatile ProfileListener profileListener;
+    private static volatile LibraryListener libraryListener;
+    /** This TV's announcement in the home network, so tablets can find it for syncing. */
+    private NsdManager.RegistrationListener announcement;
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
@@ -63,6 +68,12 @@ public final class LanService extends Service {
 
     static void setProfileListener(ProfileListener listener) { profileListener = listener; }
 
+    static void setLibraryListener(LibraryListener listener) { libraryListener = listener; }
+
+    private void libraryChanged() {
+        main.post(() -> { LibraryListener listener = libraryListener; if (listener != null) listener.libraryChanged(); });
+    }
+
     @Override public void onCreate() {
         super.onCreate();
         store = VideoStore.get(this);
@@ -87,6 +98,7 @@ public final class LanService extends Service {
                 if (current != null) current.close();
                 PhoneVideoServer started = create(address);
                 server = started;
+                announce(address.getHostAddress());
             }
         } catch (Exception error) {
             next = RETRY_MS; // port still held by the previous server or network not ready
@@ -95,20 +107,33 @@ public final class LanService extends Service {
     }
 
     private PhoneVideoServer create(java.net.InetAddress address) throws Exception {
-        return new PhoneVideoServer(address, readAsset("phone.html"), readAsset("phone.js"),
-                YouTubePreview::lookup, (profile, id, title) -> store.addVideo(profile, id, title),
+        PhoneVideoServer created = new PhoneVideoServer(address, readAsset("phone.html"), readAsset("phone.js"),
+                YouTubePreview::lookup, (profile, id, title) -> {
+                    boolean added = store.addVideo(profile, id, title);
+                    if (added) libraryChanged();
+                    return added;
+                },
                 new PhoneVideoServer.Administration() {
                     @Override public JSONObject list() { return parentList(); }
                     @Override public boolean remove(String profile, String type, String id) {
                         if ("video".equals(type)) store.removeVideo(profile, id);
+                        libraryChanged();
                         return true;
                     }
-                    @Override public String createCategory(String profile, String title) { return store.addCategory(profile, title); }
+                    @Override public String createCategory(String profile, String title) {
+                        String created = store.addCategory(profile, title);
+                        if (created != null) libraryChanged();
+                        return created;
+                    }
                     @Override public boolean moveVideo(String profile, String videoId, String categoryId) {
-                        return store.moveVideo(profile, videoId, categoryId);
+                        boolean moved = store.moveVideo(profile, videoId, categoryId);
+                        if (moved) libraryChanged();
+                        return moved;
                     }
                     @Override public boolean removeCategory(String profile, String categoryId) {
-                        return store.removeCategory(profile, categoryId);
+                        boolean removed = store.removeCategory(profile, categoryId);
+                        if (removed) libraryChanged();
+                        return removed;
                     }
                     @Override public boolean removeProfile(String profile) {
                         if (!store.removeProfile(profile)) return false;
@@ -120,6 +145,29 @@ public final class LanService extends Service {
                 .pairing(store::pairingCode)
                 .profiles(store::validProfile)
                 .sharePage(readAsset("share.html"), readAsset("share.js"));
+        // The TV is the hub for paired tablets and phones (a device that is itself paired is not).
+        if (isTelevision(this) && !LibrarySync.paired(this)) created.sync(new PhoneVideoServer.Sync() {
+            @Override public JSONObject state() { return store.exportLibrary(); }
+            @Override public int apply(JSONArray changes) {
+                int applied = 0;
+                for (int i = 0; i < changes.length(); i++) {
+                    JSONObject change = changes.optJSONObject(i);
+                    if (change != null && store.apply(change)) applied++;
+                }
+                if (applied > 0) libraryChanged(); // a tablet's change appears on the TV at once
+                return applied;
+            }
+        });
+        return created;
+    }
+
+    /** Announces this TV in the home network (tablets find it under "Propojit s TV"). */
+    private void announce(String ip) {
+        main.post(() -> {
+            if (announcement != null) { TvFinder.withdraw(this, announcement); announcement = null; }
+            if (!isTelevision(this) || LibrarySync.paired(this)) return;
+            announcement = TvFinder.announce(this, "Bezpečné video – " + android.os.Build.MODEL, ip, BuildConfig.LAN_PORT);
+        });
     }
 
     private JSONObject parentList() {
@@ -153,6 +201,7 @@ public final class LanService extends Service {
 
     @Override public void onDestroy() {
         main.removeCallbacks(check);
+        if (announcement != null) { TvFinder.withdraw(this, announcement); announcement = null; }
         PhoneVideoServer running = server;
         server = null;
         if (running != null) running.close();

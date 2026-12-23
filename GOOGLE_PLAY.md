@@ -4,8 +4,8 @@ Zjednodušená veřejná verze: rodič povolí konkrétní videa z YouTube, dít
 Balíček `cz.petr.bezpecnevideo.play`, port v domácí síti 32797. Běží na Android TV / Google TV,
 tabletu i telefonu.
 
-Oproti rodinné verzi chybí: kanály, vyhledávání, YouTube API klíč, samoaktualizace, synchronizace
-domácnosti, aplikace pro telefon, služba na popředí a spouštění po zapnutí. Výchozí PIN není,
+Oproti rodinné verzi chybí: kanály, vyhledávání, YouTube API klíč, samoaktualizace, nativní přehrávač
+(NewPipe), aplikace pro telefon, služba na popředí a spouštění po zapnutí. Výchozí PIN není,
 rodič ho nastaví při prvním spuštění.
 
 ## Jak rodič přidává videa
@@ -13,6 +13,9 @@ rodič ho nastaví při prvním spuštění.
 - **Tablet / telefon:** v aplikaci YouTube Sdílet → Bezpečné video → PIN → profil. Nebo Správce →
   Přidat nové video → vložit odkaz (ze schránky se předvyplní).
 - **TV:** stránka v počítači nebo telefonu na stejné Wi-Fi (adresa a QR kód ve Správci).
+- **Tablet ↔ TV:** na tabletu Správce → Propojit s TV → kód z TV. Pak se profily, videa, kategorie a
+  limity slaďují samy v domácí síti (tablet se ptá každých 15 s, když je aplikace otevřená; TV je
+  centrum, službu `_bvplay._tcp` ohlašuje přes mDNS).
 
 ## 1. Upload key (jednou)
 

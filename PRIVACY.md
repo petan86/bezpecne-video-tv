@@ -9,7 +9,8 @@ Platí pro aplikaci **Bezpečné video** z Google Play (balíček `cz.petr.bezpe
 
 - Aplikace **nesbírá žádné osobní údaje** a nic neposílá autorovi aplikace.
 - Nemá **reklamy**, **analytiku** ani **účty**.
-- Vše, co rodič nastaví, zůstává **jen v zařízení**, kde aplikace běží.
+- Vše, co rodič nastaví, zůstává **jen v zařízení**, kde aplikace běží (a v TV, se kterou ho rodič
+  sám propojí v domácí síti).
 
 ## Co aplikace ukládá v zařízení
 
@@ -43,6 +44,11 @@ Rodič může přidávat videa také ze stránky v počítači nebo telefonu ve 
 přímo aplikace, jen když je zapnutá, a chrání ji kód, který je vidět ve Správci (za PINem). Data
 neopouštějí domácí síť a neprocházejí žádným serverem autora.
 
+Rodič může také **propojit tablet nebo telefon s TV** (Správce → Propojit s TV, s kódem z TV). Propojená
+zařízení si pak přímo v domácí síti vyměňují profily, povolená videa, kategorie a časové limity, aby
+měla stejný obsah. TV se v domácí síti ohlašuje (mDNS), aby ji tablet našel. Rozkoukaná videa a PIN se
+nevyměňují. Propojení lze kdykoli zrušit ve Správci.
+
 ## Děti
 
 Aplikace je určená dětem pod dohledem rodičů. Děti v ní nic nevyplňují ani nesdílejí; obsah vybírá
@@ -65,7 +71,8 @@ Effective from: FILL IN RELEASE DATE
 
 - The app **collects no personal data** and sends nothing to the app's author.
 - It has **no ads**, **no analytics** and **no accounts**.
-- Everything a parent sets up stays **only on the device** where the app runs.
+- Everything a parent sets up stays **only on the device** where the app runs (and on a TV the parent
+  links it with on the home network).
 
 ## What the app stores on the device
 
@@ -98,6 +105,12 @@ A parent can also add videos from a page on a computer or phone on the **same ho
 itself serves this page, only while it is open, and the page is protected by a code shown in the Parent
 area (behind the PIN). The data does not leave the home network and does not pass through any server
 of the author.
+
+A parent can also **link a tablet or phone with the TV** (Parent area → Link with TV, using the code shown
+on the TV). Linked devices then exchange profiles, allowed videos, categories and time limits directly on
+the home network so they show the same content. The TV announces itself on the home network (mDNS) so
+the tablet can find it. Watch progress and the PIN are not exchanged. The link can be removed at any
+time in the Parent area.
 
 ## Children
 

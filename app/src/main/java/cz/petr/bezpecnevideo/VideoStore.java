@@ -405,6 +405,7 @@ final class VideoStore {
         JSONArray ops = pendingOps();
         ops.put(change);
         prefs.edit().putString("sync_ops", ops.toString()).apply();
+        if (appContext != null) LibrarySync.soon(appContext);
     }
 
     private void journal(String name, String... keyValues) {

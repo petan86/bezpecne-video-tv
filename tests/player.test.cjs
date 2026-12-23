@@ -3,16 +3,17 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const script = fs.readFileSync('app/src/main/assets/player.js', 'utf8');
 function setup(bridge) {
-  let events, id = '', position = 0, duration = 600, paused = 0, now = 1000, state = -1, played = 0;
-  const loads = [], seeks = [];
+  let events, id = '', position = 0, duration = 600, paused = 0, now = 1000, fraction = 1, plays = 0, muted = false, state = -1;
+  const loads = [], timers = [], seeks = [];
   const fake = {
     loadVideoById(args) { loads.push(args); id = args.videoId; position = args.startSeconds; },
-    stopVideo() { paused++; }, pauseVideo() { paused++; }, playVideo() { played++; },
+    stopVideo() { paused++; }, pauseVideo() { paused++; }, playVideo() { plays++; },
+    mute() { muted = true; }, unMute() { muted = false; }, getVideoLoadedFraction() { return fraction; },
     getPlayerState() { return state; }, seekTo(seconds) { seeks.push(seconds); },
     getVideoData() { return {video_id: id}; },
     getCurrentTime() { return position; }, getDuration() { return duration; }
   };
-  const globals = {Date: {now: () => now}, YT: {Player: function(_, config) { events = config.events; return fake; }}};
+  const globals = {Date: {now: () => now}, setTimeout: fn => timers.push(fn), YT: {Player: function(_, config) { events = config.events; return fake; }}};
   if (bridge) globals.BVPlayer = bridge;
   const context = vm.createContext(globals);
   vm.runInContext(script, context);
@@ -20,8 +21,8 @@ function setup(bridge) {
   return {context, loads, ready: () => events.onReady(), playing: () => events.onStateChange({data: 1}),
     buffering: () => events.onStateChange({data: 3}), advance: ms => now += ms,
     ended: () => events.onStateChange({data: 0}), position: v => position = v, id: v => id = v,
-    paused: () => paused, played: () => played, state: v => state = v, seeks, duration: v => duration = v,
-    error: code => events.onError({data: code})};
+    paused: () => paused, plays: () => plays, muted: () => muted, fraction: v => fraction = v, state: v => state = v, seeks, error: code => events.onError({data: code}),
+    tick: () => { const pending = timers.splice(0); pending.forEach(fn => fn()); return pending.length; }};
 }
 {
   const t = setup();
@@ -56,32 +57,64 @@ function setup(bridge) {
   assert.equal(t.loads.length, 0, 'closing before player ready must not start hidden playback');
   t.context.selectVideo('16LuvR2CARA', 250, 2);
   t.playing(); t.position(300);
+  assert.equal(t.paused(), 1, 'first frame is held for buffering');
+  assert.equal(t.plays(), 1, 'fully buffered video continues at once');
   const snapshot = t.context.playbackSnapshot(true);
   assert.equal(snapshot.session, 2);
   assert.equal(snapshot.position, 300);
-  assert.equal(t.paused(), 1);
-  t.playing();
-  assert.equal(t.paused(), 2, 'late playing event stays paused in background');
-  t.context.resumeTracking(); t.playing();
   assert.equal(t.paused(), 2);
+  t.playing();
+  assert.equal(t.paused(), 3, 'late playing event stays paused in background');
+  t.context.resumeTracking(); t.playing();
+  assert.equal(t.paused(), 3);
   t.ended();
   assert.equal(t.context.playbackSnapshot(false).ended, true);
   t.context.selectVideo('16LuvR2CARA', 0, 3);
   assert.equal(t.context.playbackSnapshot(false), null, 'new profile/session has no old completion state');
 }
 {
+  const t = setup();
+  t.context.selectVideo('16LuvR2CARA', 0, 1); t.ready();
+  assert.equal(t.muted(), true, 'fresh load starts muted');
+  t.fraction(0.001); t.playing();
+  assert.equal(t.paused(), 1, 'first frame is held');
+  assert.equal(t.plays(), 0);
+  t.tick();
+  assert.equal(t.plays(), 0, 'still waiting for buffer');
+  t.fraction(0.01); t.tick();
+  assert.equal(t.plays(), 1, 'plays once 6 s are buffered ahead');
+  assert.equal(t.muted(), false, 'sound returns with playback');
+  t.playing();
+  assert.equal(t.paused(), 1, 'later playing events are not held again');
+}
+{
+  const t = setup();
+  t.context.selectVideo('16LuvR2CARA', 0, 1); t.ready();
+  t.fraction(0); t.playing(); t.advance(4000); t.tick();
+  assert.equal(t.plays(), 1, 'slow network does not hold the start longer than 4 s');
+}
+{
+  const t = setup();
+  t.context.selectVideo('16LuvR2CARA', 0, 1); t.ready();
+  t.fraction(0); t.playing(); t.context.togglePlayback();
+  assert.equal(t.plays(), 1, 'OK skips the wait');
+  assert.equal(t.tick(), 1); assert.equal(t.plays(), 1, 'pending check does not play twice');
+}
+{
   const calls = [];
   const t = setup({ended: (session, value) => calls.push(['ended', session, value]),
     error: (session, value) => calls.push(['error', session, value])});
   t.context.togglePlayback();
-  assert.equal(t.played() + t.paused(), 0, 'remote keys are ignored before the player is ready');
+  assert.equal(t.plays() + t.paused(), 0, 'remote keys are ignored before the player is ready');
   t.context.selectVideo('16LuvR2CARA', 0, 7); t.ready();
-  t.state(1); t.context.togglePlayback(); assert.equal(t.paused(), 1, 'OK pauses a playing video');
-  t.state(2); t.context.togglePlayback(); assert.equal(t.played(), 1, 'OK resumes a paused video');
+  t.playing(); // fully buffered: the held first frame continues at once
+  const paused = t.paused(), plays = t.plays();
+  t.state(1); t.context.togglePlayback(); assert.equal(t.paused(), paused + 1, 'OK pauses a playing video');
+  t.state(2); t.context.togglePlayback(); assert.equal(t.plays(), plays + 1, 'OK resumes a paused video');
   t.position(5); t.context.seekBy(-10); assert.equal(t.seeks.at(-1), 0, 'rewind stops at the start');
   t.position(595); t.context.seekBy(10); assert.equal(t.seeks.at(-1), 599, 'forward stops before the end');
-  t.playing(); t.ended();
+  t.ended();
   t.error(150);
   assert.deepEqual(calls, [['ended', 7, 0], ['error', 7, 150]], 'the app hears end and errors of this session');
 }
-console.log('Player tests passed: resume, duplicate initialization, identity, delayed ready, pause, session isolation, completion, remote control, app callbacks.');
+console.log('Player tests passed: resume, duplicate initialization, identity, delayed ready, pause, session isolation, completion, smooth start, remote control, app callbacks.');
