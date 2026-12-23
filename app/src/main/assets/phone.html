@@ -57,6 +57,15 @@ background:rgba(0,0,0,.75);font-size:20px;line-height:34px;font-weight:700;color
 .category{flex:0 0 min(410px,85vw);border:1px solid #363a43;border-radius:14px;background:#15181e;padding:10px;transition:border-color .15s,background .15s}
 .category.drop-target{border-color:#ff5959;background:#29191c}
 .category-header{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:2px 4px 9px}.category-header h5{font-size:17px;margin:0}
+.tab-label{display:inline-block;padding:6px 14px;border-radius:12px;color:#fff;text-shadow:0 1px 2px rgba(0,0,0,.35)}
+.tab-editor{border:1px solid #363a43;border-radius:14px;background:#15181e;padding:14px;margin:0 0 14px;display:grid;gap:10px;max-width:560px}
+.tab-preview{display:inline-block;justify-self:start;padding:10px 18px;border-radius:14px;color:#fff;font-weight:700;font-size:18px;text-shadow:0 1px 2px rgba(0,0,0,.35)}
+.tab-choices{display:flex;flex-wrap:wrap;gap:8px}
+.tab-color{width:38px;height:38px;min-height:0;padding:0;margin:0;border-radius:50%;border:3px solid transparent}
+.tab-color.chosen{border-color:#fff;box-shadow:0 0 0 2px #14213d}
+.tab-emoji{width:46px;height:46px;min-height:0;padding:0;margin:0;font-size:24px;background:#30343e;border-radius:10px;border:3px solid transparent}
+.tab-emoji.chosen{border-color:#fca311}
+.tab-actions{display:flex;gap:10px}.tab-actions button{width:auto;margin:0;padding:9px 20px}
 .category-remove{width:32px;height:32px;min-height:0;padding:0;margin:0;border-radius:50%;background:#30343e;font-size:20px}
 .category-videos{grid-template-columns:repeat(2,minmax(0,1fr));margin:0;gap:10px}.category-videos .empty{grid-column:1/-1;padding:18px;text-align:center;border:2px dashed #454a56;border-radius:10px}
 .steps li{margin:6px 0;line-height:1.5}code{background:#2a2e38;padding:1px 5px;border-radius:5px}

@@ -30,7 +30,8 @@ final class PhoneVideoServer implements AutoCloseable {
     interface Administration {
         JSONObject list() throws Exception;
         boolean remove(String profile, String type, String id);
-        default String createCategory(String profile, String title) { return null; }
+        default String createCategory(String profile, String title, String emoji, String color) { return null; }
+        default boolean editCategory(String profile, String categoryId, String title, String emoji, String color) { return false; }
         default boolean moveVideo(String profile, String videoId, String categoryId) { return false; }
         default boolean removeCategory(String profile, String categoryId) { return false; }
         /** Deletes a profile the parent created on the TV; the original profiles cannot be deleted. */
@@ -221,8 +222,14 @@ final class PhoneVideoServer implements AutoCloseable {
                     if (administration == null) { respond(client, 404, "application/json", error(L.t("Správa není dostupná.", "Management is not available."))); return; }
                     String profile = data.optString("profile"), title = data.optString("title").trim();
                     if (!validProfile(profile) || title.isEmpty() || title.length() > 60) { respond(client, 400, "application/json", error(L.t("Zadejte název kategorie (max. 60 znaků).", "Enter a category name (max. 60 characters)."))); return; }
-                    String id = administration.createCategory(profile, title);
+                    String id = administration.createCategory(profile, title, data.optString("emoji"), data.optString("color"));
                     respond(client, id == null ? 500 : 200, "application/json", id == null ? error(L.t("Kategorii se nepodařilo vytvořit.", "The category could not be created.")) : new JSONObject().put("ok", true).put("id", id).toString());
+                } else if ("/api/category/edit".equals(request.path)) {
+                    if (administration == null) { respond(client, 404, "application/json", error(L.t("Správa není dostupná.", "Management is not available."))); return; }
+                    String profile = data.optString("profile"), id = data.optString("id"), title = data.optString("title").trim();
+                    if (!validProfile(profile) || !id.matches("[0-9a-fA-F-]{36}") || title.isEmpty() || title.length() > 60) { respond(client, 400, "application/json", error(L.t("Zadejte název kategorie (max. 60 znaků).", "Enter a category name (max. 60 characters)."))); return; }
+                    boolean edited = administration.editCategory(profile, id, title, data.optString("emoji"), data.optString("color"));
+                    respond(client, edited ? 200 : 400, "application/json", edited ? new JSONObject().put("ok", true).toString() : error(L.t("Kategorii se nepodařilo upravit.", "The category could not be changed.")));
                 } else if ("/api/category/move".equals(request.path)) {
                     if (administration == null) { respond(client, 404, "application/json", error(L.t("Správa není dostupná.", "Management is not available."))); return; }
                     String profile = data.optString("profile"), id = data.optString("id"), category = data.optString("category");

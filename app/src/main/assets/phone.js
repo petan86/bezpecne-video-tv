@@ -194,12 +194,68 @@ function itemRow(profile, type, item) {
 }
 function subheading(text) { const h = document.createElement('h4'); h.textContent = text; return h; }
 function emptyNote(text) { const p = document.createElement('p'); p.className = 'empty'; p.textContent = text; return p; }
+// Colours and pictures a tab may have (sent by the app with the list).
+let tabColors = [], tabEmoji = [];
+/** Inline editor for a coloured tab: name, colour and picture, like in the app. */
+function tabEditor(profile, category, onClose) {
+    const panel = document.createElement('div'); panel.className = 'tab-editor';
+    const name = document.createElement('input'); name.type = 'text'; name.maxLength = 30;
+    name.placeholder = T('Název (např. Auta)', 'Name (e.g. Cars)'); name.value = category?.title || '';
+    let color = category?.color || tabColors[0] || '#E53935', emoji = category?.emoji || tabEmoji[1] || '⭐';
+    const preview = document.createElement('div'); preview.className = 'tab-preview';
+    const colorRow = document.createElement('div'); colorRow.className = 'tab-choices';
+    const emojiRow = document.createElement('div'); emojiRow.className = 'tab-choices';
+    const redraw = () => {
+        preview.textContent = emoji + '  ' + (name.value.trim() || T('Záložka', 'Tab'));
+        if (preview.style) preview.style.background = color;
+        for (const button of colorRow.children) button.classList.toggle('chosen', button.dataset.value === color);
+        for (const button of emojiRow.children) button.classList.toggle('chosen', button.dataset.value === emoji);
+    };
+    for (const value of tabColors) {
+        const dot = document.createElement('button'); dot.type = 'button'; dot.className = 'tab-color';
+        dot.dataset.value = value; if (dot.style) dot.style.background = value; dot.setAttribute('aria-label', value);
+        dot.addEventListener('click', () => { color = value; redraw(); }); colorRow.append(dot);
+    }
+    for (const value of tabEmoji) {
+        const pick = document.createElement('button'); pick.type = 'button'; pick.className = 'tab-emoji';
+        pick.dataset.value = value; pick.textContent = value;
+        pick.addEventListener('click', () => { emoji = value; redraw(); }); emojiRow.append(pick);
+    }
+    name.addEventListener('input', redraw);
+    const actions = document.createElement('div'); actions.className = 'tab-actions';
+    const save = document.createElement('button'); save.type = 'button'; save.textContent = T('Uložit', 'Save');
+    const cancel = document.createElement('button'); cancel.type = 'button'; cancel.className = 'secondary'; cancel.textContent = T('Zrušit', 'Cancel');
+    save.addEventListener('click', async () => {
+        const title = name.value.trim();
+        if (!title) { message(T('Zadejte název záložky.', 'Enter a tab name.'), 'error'); return; }
+        try {
+            if (category) await api('/api/category/edit', {profile, id: category.id, title, emoji, color});
+            else await api('/api/category/create', {profile, title, emoji, color});
+            await loadManaged();
+        } catch (error) { message(error.message, 'error'); }
+    });
+    cancel.addEventListener('click', onClose);
+    actions.append(save, cancel);
+    panel.append(preview, name, colorRow, emojiRow, actions); redraw(); return panel;
+}
 function categoryColumn(profile, category, videos) {
     const column = document.createElement('section'); column.className = 'category';
+    if (category?.color && column.style) column.style.borderTop = '8px solid ' + category.color;
     const header = document.createElement('div'); header.className = 'category-header';
-    const heading = document.createElement('h5'); heading.textContent = category?.title || T('Bez kategorie', 'No category');
+    const heading = document.createElement('h5');
+    heading.textContent = category ? (category.emoji ? category.emoji + '  ' : '') + category.title : T('Bez kategorie', 'No category');
+    if (category?.color) { heading.className = 'tab-label'; if (heading.style) heading.style.background = category.color; }
     header.append(heading);
     if (category) {
+        const change = document.createElement('button'); change.type = 'button'; change.className = 'category-remove';
+        change.textContent = '✎'; change.title = T('Upravit záložku', 'Edit tab'); change.setAttribute('aria-label', T('Upravit záložku ', 'Edit tab ') + category.title);
+        change.addEventListener('click', () => {
+            const open = column.querySelector ? column.querySelector('.tab-editor') : null;
+            if (open) { open.remove(); return; }
+            const editor = tabEditor(profile, category, () => editor.remove());
+            header.after ? header.after(editor) : column.append(editor);
+        });
+        header.append(change);
         const remove = document.createElement('button'); remove.type = 'button'; remove.className = 'category-remove';
         remove.textContent = '×'; remove.title = T('Smazat kategorii', 'Delete category'); remove.setAttribute('aria-label', T('Smazat kategorii ', 'Delete category ') + category.title);
         remove.addEventListener('click', async () => {
@@ -227,14 +283,14 @@ function categoryColumn(profile, category, videos) {
 function categoryBoard(profile, categories, videos) {
     const wrapper = document.createElement('div');
     const toolbar = document.createElement('div'); toolbar.className = 'category-toolbar';
-    const add = document.createElement('button'); add.type = 'button'; add.className = 'add-category'; add.textContent = T('+  Nová kategorie', '+  New category');
-    add.addEventListener('click', async () => {
-        const title = prompt(T('Název nové kategorie:', 'Name of the new category:'));
-        if (!title || !title.trim()) return;
-        try { await api('/api/category/create', {profile, title: title.trim()}); await loadManaged(); }
-        catch (error) { message(error.message, 'error'); }
+    const add = document.createElement('button'); add.type = 'button'; add.className = 'add-category'; add.textContent = T('+  Nová záložka', '+  New tab');
+    let editor = null;
+    add.addEventListener('click', () => {
+        if (editor) { editor.remove(); editor = null; return; }
+        editor = tabEditor(profile, null, () => { editor.remove(); editor = null; });
+        toolbar.after ? toolbar.after(editor) : wrapper.append(editor);
     });
-    const help = document.createElement('span'); help.textContent = T('Videa přesouvejte přetažením myší.', 'Move videos by dragging them with the mouse.');
+    const help = document.createElement('span'); help.textContent = T('Videa přesouvejte přetažením myší. Barva a obrázek záložky pomůže dětem, které ještě nečtou.', 'Move videos by dragging them with the mouse. A tab\'s colour and picture help children who cannot read yet.');
     toolbar.append(add, help); wrapper.append(toolbar);
     const board = document.createElement('div'); board.className = 'category-board';
     for (const category of categories) board.append(categoryColumn(profile, category, videos.filter(video => video.category === category.id)));
@@ -272,6 +328,7 @@ async function loadManaged() {
     const root = byId('managed'); byId('refresh').disabled = true;
     try {
         const data = await api('/api/list', {}); root.textContent = '';
+        tabColors = data.tabColors || []; tabEmoji = data.tabEmoji || [];
         showProfiles(data.profiles);
         for (const [profile, name] of profiles) {
             const heading = document.createElement('h3'); heading.textContent = name;

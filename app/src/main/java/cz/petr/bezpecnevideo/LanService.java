@@ -138,8 +138,10 @@ public final class LanService extends Service {
                         libraryChanged();
                         return true;
                     }
-                    @Override public String createCategory(String profile, String title) {
-                        String created = store.addCategory(profile, title);
+                    @Override public String createCategory(String profile, String title, String emoji, String color) {
+                        int value = tabColor(color);
+                        String created = value == -1 && emoji.isEmpty() ? store.addCategory(profile, title)
+                                : store.addCategory(profile, title, emoji, value == -1 ? VideoStore.TAB_COLORS[store.categories(profile).size() % VideoStore.TAB_COLORS.length] : value);
                         if (created != null) libraryChanged();
                         return created;
                     }
@@ -147,6 +149,13 @@ public final class LanService extends Service {
                         boolean moved = store.moveVideo(profile, videoId, categoryId);
                         if (moved) libraryChanged();
                         return moved;
+                    }
+                    @Override public boolean editCategory(String profile, String categoryId, String title, String emoji, String color) {
+                        int value = tabColor(color);
+                        if (value == -1) return false;
+                        boolean edited = store.editCategory(profile, categoryId, title, emoji, value);
+                        if (edited) libraryChanged();
+                        return edited;
                     }
                     @Override public boolean removeCategory(String profile, String categoryId) {
                         boolean removed = store.removeCategory(profile, categoryId);
@@ -196,17 +205,31 @@ public final class LanService extends Service {
                 profiles.put(new JSONObject().put("id", meta.id).put("name", meta.name).put("emoji", meta.emoji)
                         .put("dative", meta.dative()).put("custom", meta.custom));
             result.put("profiles", profiles);
+            // Colours and pictures a tab may have, so the PC page offers the same as the app.
+            JSONArray colors = new JSONArray(), pictures = new JSONArray();
+            for (int color : VideoStore.TAB_COLORS) colors.put(hex(color));
+            for (String picture : VideoStore.TAB_EMOJI) pictures.put(picture);
+            result.put("tabColors", colors).put("tabEmoji", pictures);
             for (VideoStore.Profile meta : store.profiles()) {
                 String profile = meta.id;
                 JSONArray videos = new JSONArray(), channels = new JSONArray(), categories = new JSONArray();
                 for (VideoStore.Video video : store.videos(profile))
                     videos.put(new JSONObject().put("id", video.id).put("title", video.title).put("category", video.categoryId));
                 for (VideoStore.Category category : store.categories(profile))
-                    categories.put(new JSONObject().put("id", category.id).put("title", category.title));
+                    categories.put(new JSONObject().put("id", category.id).put("title", category.title)
+                            .put("emoji", category.emoji).put("color", hex(category.color)));
                 result.put(profile, new JSONObject().put("videos", videos).put("channels", channels).put("categories", categories));
             }
         } catch (Exception ignored) { }
         return result;
+    }
+
+    private static String hex(int color) { return String.format(java.util.Locale.ROOT, "#%06X", color & 0xFFFFFF); }
+
+    /** "#1E88E5" from the PC page back to a tab colour; -1 when it is not one of the tab colours. */
+    static int tabColor(String hex) {
+        for (int color : VideoStore.TAB_COLORS) if (String.format(java.util.Locale.ROOT, "#%06X", color & 0xFFFFFF).equalsIgnoreCase(hex)) return color;
+        return -1;
     }
 
     private String readAsset(String name) throws java.io.IOException {
