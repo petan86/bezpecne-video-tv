@@ -42,6 +42,8 @@ final class PhoneVideoServer implements AutoCloseable {
          * Null when the channel is not allowed for the profile.
          */
         default JSONObject channelVideos(String profile, String channelId, String pageToken) throws Exception { return null; }
+        /** Moves an allowed channel from one profile to another. */
+        default boolean moveChannel(String profile, String target, String channelId) { return false; }
     }
     /** Resolves a channel link (/channel/UC…, /@handle…) to its id and name. */
     interface ChannelLookup { VideoStore.Channel find(String link) throws Exception; }
@@ -202,6 +204,19 @@ final class PhoneVideoServer implements AutoCloseable {
                     catch (Exception failed) { respond(client, 502, "application/json", error("Videa kanálu se nepodařilo načíst z YouTube. Zkuste to znovu.")); return; }
                     respond(client, videos == null ? 404 : 200, "application/json",
                             videos == null ? error("Kanál není pro tento profil povolený.") : videos.toString());
+                } else if ("/api/channel/move".equals(request.path)) {
+                    if (administration == null) { respond(client, 404, "application/json", error("Správa není dostupná.")); return; }
+                    String profile = data.optString("profile"), target = data.optString("target"), channel = data.optString("channel");
+                    if (!validProfile(profile) || !validProfile(target) || profile.equals(target) || !channel.matches("UC[A-Za-z0-9_-]{22}")) {
+                        respond(client, 400, "application/json", error("Neplatné přesunutí kanálu.")); return;
+                    }
+                    boolean moved;
+                    synchronized (lifecycle) {
+                        if (!isOpen()) { respond(client, 410, "application/json", error("Přístup skončil. Otevřete nový QR kód na TV.")); return; }
+                        moved = administration.moveChannel(profile, target, channel);
+                    }
+                    respond(client, moved ? 200 : 400, "application/json",
+                            moved ? new JSONObject().put("ok", true).toString() : error("Kanál se nepodařilo přesunout."));
                 } else if ("/api/category/create".equals(request.path)) {
                     if (administration == null) { respond(client, 404, "application/json", error("Správa není dostupná.")); return; }
                     String profile = data.optString("profile"), title = data.optString("title").trim();

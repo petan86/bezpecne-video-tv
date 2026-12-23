@@ -226,6 +226,29 @@ public class PhoneVideoServerTest {
                     "remove matysek:blocked:16LuvR2CARA"), calls);
         }
     }
+    @Test public void parentCanMoveChannelToAnotherProfile() throws Exception {
+        List<String> calls = new ArrayList<>();
+        PhoneVideoServer.Administration administration = new PhoneVideoServer.Administration() {
+            @Override public JSONObject list() { return new JSONObject(); }
+            @Override public boolean remove(String profile, String type, String id) { return false; }
+            @Override public boolean moveChannel(String profile, String target, String channelId) {
+                calls.add(profile + ">" + target + ":" + channelId); return true;
+            }
+        };
+        try (PhoneVideoServer server = new PhoneVideoServer(InetAddress.getByName("127.0.0.1"), "", "",
+                id -> new JSONObject(), (profile, id, title) -> true, administration, 60000)) {
+            String channel = "UC_F-J5mjvV80iU9NVz32alg";
+            assertTrue(post(server, "/api/channel/move", "{\"profile\":\"filipek\",\"target\":\"matysek\",\"channel\":\"" + channel + "\"}")
+                    .startsWith("HTTP/1.1 200"));
+            assertTrue(post(server, "/api/channel/move", "{\"profile\":\"matysek\",\"target\":\"matysek\",\"channel\":\"" + channel + "\"}")
+                    .startsWith("HTTP/1.1 400"));
+            assertTrue(post(server, "/api/channel/move", "{\"profile\":\"matysek\",\"target\":\"nobody\",\"channel\":\"" + channel + "\"}")
+                    .startsWith("HTTP/1.1 400"));
+            assertTrue(post(server, "/api/channel/move", "{\"profile\":\"matysek\",\"target\":\"filipek\",\"channel\":\"16LuvR2CARA\"}")
+                    .startsWith("HTTP/1.1 400"));
+            assertEquals(Collections.singletonList("filipek>matysek:" + channel), calls);
+        }
+    }
     @Test public void onlyNetworkAndHttpErrorsRefreshStreams() {
         assertTrue(NativeYouTubePlayer.isStreamRefreshable(2004)); // ERROR_CODE_IO_BAD_HTTP_STATUS (403)
         assertTrue(NativeYouTubePlayer.isStreamRefreshable(2001)); // network connection failed

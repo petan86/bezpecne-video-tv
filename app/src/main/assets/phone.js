@@ -242,6 +242,29 @@ function channelCard(profile, item) {
         info.append(link);
     }
     card.append(icon, info);
+    const others = profiles.filter(([id]) => id !== profile);
+    if (others.length) {
+        const move = document.createElement('select'); move.className = 'move';
+        move.title = 'Přesunout kanál do jiného profilu'; move.setAttribute('aria-label', 'Přesunout kanál ' + name);
+        const placeholder = document.createElement('option'); placeholder.value = ''; placeholder.textContent = 'Přesunout k…';
+        move.append(placeholder);
+        for (const [id, label] of others) {
+            const option = document.createElement('option'); option.value = id; option.textContent = label; move.append(option);
+        }
+        move.addEventListener('change', async () => {
+            const target = move.value;
+            if (!target) return;
+            const label = others.find(([id]) => id === target)[1];
+            if (!confirm('Přesunout kanál „' + name + '“ do profilu ' + label + '? V tomto profilu přestane být povolený.')) { move.value = ''; return; }
+            move.disabled = true; card.classList.add('busy');
+            try {
+                await api('/api/channel/move', {profile, target, channel: item.id});
+                message('✓ Kanál „' + name + '“ je přesunutý do profilu ' + label + '.', 'success');
+                await loadManaged();
+            } catch (error) { message(error.message, 'error'); move.disabled = false; move.value = ''; card.classList.remove('busy'); }
+        });
+        card.append(move);
+    }
     {
         const remove = document.createElement('button'); remove.type = 'button'; remove.className = 'remove';
         remove.textContent = '×'; remove.setAttribute('aria-label', 'Odebrat kanál: ' + name); remove.title = 'Odebrat kanál';

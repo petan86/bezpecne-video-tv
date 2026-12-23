@@ -1103,6 +1103,21 @@ public final class MainActivity extends Activity {
                         });
                         return blocked;
                     }
+                    @Override public boolean moveChannel(String profile, String target, String channelId) {
+                        String title = null;
+                        for (String[] builtIn : builtInChannels(profile))
+                            if (builtIn[0].equals(channelId) && builtIn(profile, channelId)) title = builtIn[1];
+                        for (VideoStore.Channel channel : store.channels(profile))
+                            if (channel.id.equals(channelId)) title = channel.title;
+                        if (title == null || !store.addChannel(target, channelId, title)) return false;
+                        if (builtIn(profile, channelId)) store.removeBuiltIn(profile, channelId);
+                        store.removeChannel(profile, channelId);
+                        runOnUiThread(() -> {
+                            if (profile.equals(activeProfile) && channelId.equals(activeChannelFilter)) activeChannelFilter = null;
+                            if (profile.equals(activeProfile) || target.equals(activeProfile)) libraryChangedFromTv();
+                        });
+                        return true;
+                    }
                     @Override public JSONObject channelVideos(String profile, String channelId, String pageToken) throws Exception {
                         String title = null;
                         for (String[] builtIn : builtInChannels(profile))
