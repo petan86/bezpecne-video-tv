@@ -396,8 +396,8 @@ public final class MainActivity extends Activity {
     }
 
     private View categoryRow() {
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
+        // Tabs wrap onto further rows when a profile has more channels than fit across the screen.
+        FlowRow row = new FlowRow(this, dp(12));
         TextView all = categoryChip("Vše", activeChannelFilter == null, null);
         row.addView(all);
         for (VideoStore.Category category : store.categories(activeProfile)) {

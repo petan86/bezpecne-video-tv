@@ -9,6 +9,8 @@ Plynulejší záložní přehrávač, volba přehrávače a přehlednější str
   Přehrávač YouTube se při otevření profilu připraví předem, takže první video naběhne rychleji.
 - **Záložka Ostatní v profilu na TV.** Vedle záložek kategorií a kanálů je teď záložka **Ostatní**
   se všemi ručně přidanými videi, která nejsou v žádné kategorii.
+- **Záložky v profilu se zalamují.** Když má profil hodně kanálů a záložky se nevejdou na šířku
+  obrazovky, pokračují na dalším řádku.
 - **Záložky profilů na stránce pro PC.** Každý profil (Matýsek, Filípek, Hudba…) má svou záložku
   s počtem videí a kanálů. Seznam videí je roztažený přes celou šířku monitoru.
 - **Videa z povolených kanálů na stránce pro PC.** U každého kanálu jsou vidět jeho videa,
