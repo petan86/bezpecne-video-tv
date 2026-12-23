@@ -161,8 +161,20 @@ public final class MainActivity extends Activity {
             return;
         }
         if (!store.hasPin()) return; // první spuštění: nejdřív PIN a profil
-        if (webView != null) closePlayer();
-        requestPin(() -> addVideoTo(id, this::showProfilePicker));
+        // Into the queue without the PIN: children never see queued videos. The parent gives them
+        // to a child later, many at once (Parent area → Videos → Queue).
+        int size = store.enqueue(id, "");
+        if (size < 0) {
+            Toast.makeText(this, L.t("Fronta je plná. Nejdřív ji ve Správci roztřiďte.", "The queue is full. Sort it in the Parent area first."), Toast.LENGTH_LONG).show();
+            return;
+        }
+        Toast.makeText(this, L.t("✓ Přidáno do fronty (", "✓ Added to the queue (") + size + L.t(")  •  rozdělíte ve Správci", ")  •  sort it in the Parent area"), Toast.LENGTH_SHORT).show();
+        channelExecutor.execute(() -> {
+            try { store.setQueuedTitle(id, YouTubePreview.lookup(id).optString("title", "")); } catch (Exception ignored) { }
+        });
+        if (onProfilePicker) showProfilePicker(); // the queue count on the parent tile
+        // Straight back to YouTube for the next video.
+        moveTaskToBack(true);
     }
 
     /** Vybere profil, zjistí název videa a uloží ho. */
@@ -213,8 +225,8 @@ public final class MainActivity extends Activity {
                 } else {
                     picture = guideShareSheet();
                     title = L.t("Video přidáte přes Sdílet", "Add a video with Share");
-                    body = L.t("V aplikaci YouTube nebo v prohlížeči klepněte u videa na Sdílet a vyberte Bezpečné video. Zadáte PIN a vyberete, kterému dítěti video patří.",
-                            "In the YouTube app or a browser tap Share on a video and choose Safe Video. Enter the PIN and pick which child it is for.");
+                    body = L.t("V aplikaci YouTube nebo v prohlížeči klepněte u videa na Sdílet a vyberte Bezpečné video. Video se uloží do fronty a vy ho pak ve Správci přiřadíte dítěti – klidně víc videí naráz.",
+                            "In the YouTube app or a browser tap Share on a video and choose Safe Video. It goes to a queue; later in the Parent area you give it to a child – many videos at once if you like.");
                 }
                 break;
             case 2:
@@ -546,6 +558,13 @@ public final class MainActivity extends Activity {
         tiles.setGravity(Gravity.CENTER);
         List<VideoStore.Profile> profiles = store.profiles();
         int width = profiles.size() <= 3 ? 250 : 200, height = profiles.size() <= 3 ? 230 : 200;
+        // Narrow screens (tablet held upright): shrink the tiles so they and the parent tile fit.
+        float density = getResources().getDisplayMetrics().density;
+        int screen = Math.round(getResources().getDisplayMetrics().widthPixels / density);
+        if (!profiles.isEmpty()) {
+            int fit = (screen - 24 - 178 - 28 * profiles.size()) / profiles.size();
+            if (fit < width) width = Math.max(140, fit);
+        }
         Button first = null;
         for (VideoStore.Profile profile : profiles) {
             Button tile = profileButton(profile.emoji, profile.name, profile.color, profile.id);
@@ -554,7 +573,8 @@ public final class MainActivity extends Activity {
             size.setMargins(dp(14), 0, dp(14), 0);
             tiles.addView(tile, size);
         }
-        Button parent = profileButton("⚙", L.t("Správce", "Parent area"), Color.rgb(70, 74, 86), null);
+        int queued = store.queue().size();
+        Button parent = profileButton("⚙", L.t("Správce", "Parent area") + (queued > 0 ? "\n📥 " + queued : ""), Color.rgb(70, 74, 86), null);
         parent.setTextSize(24);
         parent.setContentDescription(L.t("Rodičovská správa – přidat video nebo profil", "Parent area – add a video or profile"));
         parent.setOnClickListener(v -> requestPin(this::openParentArea));
@@ -1190,6 +1210,13 @@ public final class MainActivity extends Activity {
     }
 
     private View addVideosTab(LinearLayout column) {
+        int queued = store.queue().size();
+        LinearLayout queue = null;
+        if (queued > 0) {
+            queue = settingRow(L.t("📥   Fronta: ", "📥   Queue: ") + queued + L.t(" čeká na rozdělení", " waiting to be sorted"),
+                    L.t("Videa poslaná přes Sdílet. Vyberte je a přiřaďte dítěti.", "Videos sent with Share. Select them and give them to a child."), v -> showQueue(null));
+            addRow(column, queue);
+        }
         LinearLayout add = settingRow(L.t("➕   Přidat nové video", "➕   Add a new video"),
                 L.t("Vložte odkaz z YouTube. Když je odkaz ve schránce, vyplní se sám.",
                         "Paste a YouTube link. A link on the clipboard is filled in for you."), v -> askVideoLink());
@@ -1200,11 +1227,118 @@ public final class MainActivity extends Activity {
         TextView tip = text(television
                 ? L.t("Tip: videa na TV nejpohodlněji přidáte z počítače nebo telefonu – záložka Propojení.",
                       "Tip: the easiest way to add videos to the TV is from a computer or phone – see Linking.")
-                : L.t("Tip: v aplikaci YouTube dejte u videa Sdílet → Bezpečné video. Víc v záložce Návod.",
-                      "Tip: in the YouTube app choose Share → Safe Video on a video. More under Help."), 15, Color.LTGRAY);
+                : L.t("Tip: v aplikaci YouTube dejte u videa Sdílet → Bezpečné video. Video čeká ve frontě, dokud ho nepřiřadíte dítěti.",
+                      "Tip: in the YouTube app choose Share → Safe Video on a video. It waits in the queue until you give it to a child."), 15, Color.LTGRAY);
         tip.setPadding(dp(4), dp(6), dp(4), 0);
         column.addView(tip, wide());
-        return add;
+        return queue != null ? queue : add;
+    }
+
+    /** Parent area → Queue: shared videos, select some or all, give them to a child or delete them. */
+    private void showQueue(java.util.Set<String> keepSelected) {
+        adminSearch = false;
+        currentGallery = null;
+        List<VideoStore.Video> queue = store.queue();
+        if (queue.isEmpty()) { parentTab = TAB_VIDEOS; showParentArea(); return; }
+        java.util.Set<String> selected = new java.util.LinkedHashSet<>();
+        for (VideoStore.Video video : queue)
+            if (keepSelected == null || keepSelected.contains(video.id)) selected.add(video.id);
+        LinearLayout content = page();
+        content.addView(header(L.t("Fronta videí", "Video queue"), L.t("Zpět", "Back"), v -> { parentTab = TAB_VIDEOS; showParentArea(); }));
+        LinearLayout column = new LinearLayout(this);
+        column.setOrientation(LinearLayout.VERTICAL);
+
+        LinearLayout actions = new LinearLayout(this);
+        actions.setGravity(Gravity.CENTER);
+        Button give = button("", NAVY);
+        give.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        Button all = button("", NAVY);
+        Button delete = button(L.t("🗑  Smazat", "🗑  Delete"), Color.rgb(70, 74, 86));
+        List<TextView> marks = new ArrayList<>();
+        Runnable redraw = () -> {
+            give.setText(L.t("✓  Přiřadit vybrané (", "✓  Give selected (") + selected.size() + ")");
+            give.setEnabled(!selected.isEmpty()); give.setAlpha(selected.isEmpty() ? 0.5f : 1f);
+            delete.setEnabled(!selected.isEmpty()); delete.setAlpha(selected.isEmpty() ? 0.5f : 1f);
+            all.setText(selected.size() == queue.size() ? L.t("☐  Zrušit výběr", "☐  Select none") : L.t("☑  Vybrat vše", "☑  Select all"));
+            for (int i = 0; i < marks.size(); i++) marks.get(i).setText(selected.contains(queue.get(i).id) ? "☑" : "☐");
+        };
+        all.setOnClickListener(v -> {
+            if (selected.size() == queue.size()) selected.clear();
+            else for (VideoStore.Video video : queue) selected.add(video.id);
+            redraw.run();
+        });
+        give.setOnClickListener(v -> {
+            if (selected.isEmpty()) return;
+            if (store.profiles().isEmpty()) {
+                Toast.makeText(this, L.t("Nejdřív vytvořte profil dítěte.", "Create a child profile first."), Toast.LENGTH_LONG).show();
+                askNewProfile();
+                return;
+            }
+            chooseProfile(L.t("Komu dát ", "Give ") + selected.size() + L.t(" videí?", " videos to?"), profile -> false, profile -> {
+                int added = 0;
+                for (VideoStore.Video video : queue)
+                    if (selected.contains(video.id) && store.addVideo(profile, video.id, video.title)) added++;
+                store.removeQueued(new ArrayList<>(selected));
+                VideoStore.Profile meta = store.profile(profile);
+                Toast.makeText(this, "✓ " + added + L.t(" videí přidáno: ", " videos added: ") + (meta == null ? "" : meta.name), Toast.LENGTH_LONG).show();
+                showQueue(java.util.Collections.emptySet());
+            });
+        });
+        delete.setOnClickListener(v -> {
+            if (selected.isEmpty()) return;
+            new AlertDialog.Builder(this).setTitle(L.t("Smazat ", "Delete ") + selected.size() + L.t(" videí z fronty?", " videos from the queue?"))
+                    .setMessage(L.t("Dětem se nezobrazí. Kdykoli je můžete poslat znovu přes Sdílet.", "Children won't see them. You can share them again any time."))
+                    .setPositiveButton(L.t("Smazat", "Delete"), (d, w) -> {
+                        store.removeQueued(new ArrayList<>(selected));
+                        showQueue(java.util.Collections.emptySet());
+                    })
+                    .setNegativeButton(L.t("Zrušit", "Cancel"), null).show();
+        });
+        LinearLayout.LayoutParams giveSize = new LinearLayout.LayoutParams(0, dp(56), 1.4f);
+        LinearLayout.LayoutParams allSize = new LinearLayout.LayoutParams(0, dp(56), 1f);
+        LinearLayout.LayoutParams deleteSize = new LinearLayout.LayoutParams(0, dp(56), 0.8f);
+        allSize.setMargins(dp(10), 0, dp(10), 0);
+        actions.addView(give, giveSize);
+        actions.addView(all, allSize);
+        actions.addView(delete, deleteSize);
+        column.addView(actions, new LinearLayout.LayoutParams(-1, -2));
+        column.addView(space(14));
+
+        for (VideoStore.Video video : queue) {
+            LinearLayout row = new LinearLayout(this);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(dp(14), dp(10), dp(18), dp(10));
+            row.setFocusable(true);
+            row.setClickable(true);
+            row.setBackground(rowBackground());
+            TextView mark = text("☑", 30, ORANGE);
+            marks.add(mark);
+            row.addView(mark, new LinearLayout.LayoutParams(dp(48), -2));
+            ImageView thumb = new ImageView(this);
+            thumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            thumb.setBackground(rounded(Color.BLACK, 8));
+            thumb.setClipToOutline(true);
+            ThumbnailLoader.load(thumb, video.id);
+            LinearLayout.LayoutParams thumbSize = new LinearLayout.LayoutParams(dp(128), dp(72));
+            thumbSize.setMargins(0, 0, dp(16), 0);
+            row.addView(thumb, thumbSize);
+            TextView name = text(video.title.isEmpty() ? L.t("Video ", "Video ") + video.id : video.title, 17, Color.WHITE);
+            name.setMaxLines(2);
+            name.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            row.addView(name, new LinearLayout.LayoutParams(0, -2, 1));
+            row.setOnClickListener(v -> {
+                if (!selected.remove(video.id)) selected.add(video.id);
+                redraw.run();
+            });
+            addRow(column, row);
+        }
+        redraw.run();
+        int width = Math.min(dp(900), getResources().getDisplayMetrics().widthPixels - dp(40));
+        LinearLayout.LayoutParams columnSize = new LinearLayout.LayoutParams(width, -2);
+        columnSize.gravity = Gravity.CENTER_HORIZONTAL;
+        content.addView(column, columnSize);
+        render(scroll(content));
+        give.requestFocus();
     }
 
     private View addRulesTab(LinearLayout column) {
@@ -1253,8 +1387,10 @@ public final class MainActivity extends Activity {
         addRow(column, guide);
         column.addView(sectionTitle(L.t("JAK PŘIDAT VIDEO", "HOW TO ADD A VIDEO")));
         helpCard(column, L.t("📱  Z aplikace YouTube (tablet, telefon)", "📱  From the YouTube app (tablet, phone)"),
-                L.t("U videa klepněte na Sdílet → Bezpečné video, zadejte PIN a vyberte profil.",
-                    "On a video tap Share → Safe Video, enter the PIN and choose a profile."));
+                L.t("U videa klepněte na Sdílet → Bezpečné video. Video se uloží do fronty a aplikace vás vrátí do YouTube, takže můžete hned poslat další. "
+                        + "Pak Správce → Videa → Fronta: vyberte videa a přiřaďte je dítěti.",
+                    "On a video tap Share → Safe Video. It goes to the queue and you are back in YouTube to send the next one. "
+                        + "Then Parent area → Videos → Queue: select the videos and give them to a child."));
         helpCard(column, L.t("🌐  Z prohlížeče", "🌐  From a web browser"),
                 L.t("Najděte video na youtube.com v Chromu a dejte Sdílet → Bezpečné video. YouTube aplikaci k tomu nepotřebujete.",
                     "Find the video on youtube.com in Chrome and choose Share → Safe Video. The YouTube app is not needed."));
@@ -1270,7 +1406,7 @@ public final class MainActivity extends Activity {
         column.addView(sectionTitle(L.t("AŤ DÍTĚ NEOTEVŘE YOUTUBE", "KEEP THE CHILD OUT OF YOUTUBE")));
         helpCard(column, L.t("🚫  Vypněte aplikaci YouTube", "🚫  Turn off the YouTube app"),
                 L.t("Nastavení → Aplikace → YouTube → Vypnout. Ikona zmizí a dítě YouTube neotevře.\n"
-                        + "Když chcete přidat video: YouTube zapnete (stejné místo → Zapnout), dáte Sdílet → Bezpečné video a zase vypnete. "
+                        + "Když chcete přidat videa: YouTube zapnete (stejné místo → Zapnout), pošlete videa přes Sdílet do fronty a zase ho vypnete. "
                         + "Nebo přidejte video z prohlížeče či vložením odkazu – YouTube pak zapínat nemusíte.\n"
                         + "Vypnutí není chráněné heslem: starší dítě si ho v Nastavení může vrátit.",
                     "Settings → Apps → YouTube → Disable. The icon disappears and the child cannot open YouTube.\n"

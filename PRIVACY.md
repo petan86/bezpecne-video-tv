@@ -15,7 +15,8 @@ Platí pro aplikaci **Bezpečné video** z Google Play (balíček `cz.petr.bezpe
 ## Co aplikace ukládá v zařízení
 
 - Profily (jméno nebo přezdívka a obrázek, které zadá rodič).
-- Seznam videí povolených rodičem, jejich názvy a kategorie.
+- Seznam videí povolených rodičem, jejich názvy a kategorie, a fronta videí poslaných přes Sdílet,
+  která ještě čekají na přiřazení dítěti (jen v tomto zařízení).
 - Rozkoukaná videa (kde dítě skončilo) a dnes odkoukaný čas kvůli časovým limitům.
 - Rodičovský PIN, uložený jen jako bezpečný otisk (hash), ne jako čitelný text.
 - Kód pro spárování počítače nebo telefonu v domácí síti.
@@ -77,7 +78,8 @@ Effective from: FILL IN RELEASE DATE
 ## What the app stores on the device
 
 - Profiles (a name or nickname and a picture chosen by the parent).
-- The list of videos the parent allowed, with their titles and categories.
+- The list of videos the parent allowed, with their titles and categories, and the queue of videos
+  sent with Share that still wait to be given to a child (on this device only).
 - Watch progress (where a child stopped) and today's watching time for the time limits.
 - The parent PIN, stored only as a secure hash, not as readable text.
 - A code that pairs a computer or phone on the home network.

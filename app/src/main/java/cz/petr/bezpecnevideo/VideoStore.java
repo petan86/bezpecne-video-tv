@@ -134,6 +134,56 @@ final class VideoStore {
         return true;
     }
 
+    // ---- Queue: videos shared from YouTube that a parent has not given to a child yet ----
+    // Only on this device (never synced); children never see queued videos.
+
+    static final int QUEUE_LIMIT = 200;
+
+    synchronized List<Video> queue() {
+        List<Video> result = new ArrayList<>();
+        try {
+            JSONArray values = new JSONArray(prefs.getString("queue", "[]"));
+            for (int i = 0; i < values.length(); i++) {
+                JSONObject item = values.getJSONObject(i);
+                result.add(new Video(item.getString("id"), item.optString("title", ""), "", ""));
+            }
+        } catch (JSONException ignored) { }
+        return result;
+    }
+
+    private void saveQueue(List<Video> queue) {
+        JSONArray values = new JSONArray();
+        try { for (Video video : queue) values.put(new JSONObject().put("id", video.id).put("title", video.title)); }
+        catch (JSONException impossible) { return; }
+        prefs.edit().putString("queue", values.toString()).apply();
+    }
+
+    /** Adds a video to the end of the queue; returns the queue size, or -1 for an invalid id or a full queue. */
+    synchronized int enqueue(String url, String title) {
+        String id = extractVideoId(url);
+        if (id == null) return -1;
+        List<Video> queue = queue();
+        for (Video video : queue) if (video.id.equals(id)) return queue.size();
+        if (queue.size() >= QUEUE_LIMIT) return -1;
+        queue.add(new Video(id, title == null ? "" : title.trim(), "", ""));
+        saveQueue(queue);
+        return queue.size();
+    }
+
+    /** The title arrives from YouTube a moment after sharing. */
+    synchronized void setQueuedTitle(String id, String title) {
+        if (title == null || title.trim().isEmpty()) return;
+        List<Video> queue = queue(), changed = new ArrayList<>();
+        for (Video video : queue) changed.add(video.id.equals(id) ? new Video(video.id, title.trim(), "", "") : video);
+        saveQueue(changed);
+    }
+
+    synchronized void removeQueued(java.util.Collection<String> ids) {
+        List<Video> rest = new ArrayList<>();
+        for (Video video : queue()) if (!ids.contains(video.id)) rest.add(video);
+        saveQueue(rest);
+    }
+
     synchronized boolean addVideo(String profile, String url, String title) {
         if (!validProfile(profile)) return false;
         String id = extractVideoId(url);

@@ -10,7 +10,8 @@ rodič ho nastaví při prvním spuštění.
 
 ## Jak rodič přidává videa
 
-- **Tablet / telefon:** v aplikaci YouTube Sdílet → Bezpečné video → PIN → profil. Nebo Správce →
+- **Tablet / telefon:** v aplikaci YouTube Sdílet → Bezpečné video → video čeká ve frontě (bez PINu,
+  dětem se nezobrazí) → Správce → Videa → Fronta → vybrat → přiřadit profilu. Nebo Správce →
   Přidat nové video → vložit odkaz (ze schránky se předvyplní).
 - **TV:** stránka v počítači nebo telefonu na stejné Wi-Fi (adresa a QR kód ve Správci).
 - **Tablet ↔ TV:** na tabletu Správce → Propojit s TV → kód z TV. Pak se profily, videa, kategorie a
