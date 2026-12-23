@@ -145,7 +145,7 @@ public final class MainActivity extends Activity {
         handleShared(intent);
     }
 
-    /** Debug builds only: {@code adb shell am start ... --es preview limit|tabs|queue} shows that screen. */
+    /** Debug builds only: {@code adb shell am start ... --es preview limit|tabs|queue|repeat} shows that screen. */
     private boolean handlePreview(android.content.Intent intent) {
         String preview = intent == null ? null : intent.getStringExtra("preview");
         if (!BuildConfig.DEBUG || preview == null) return false;
@@ -162,6 +162,8 @@ public final class MainActivity extends Activity {
             playbackHandler.postDelayed(() -> showTimeWarning(5 * 60), 3000);
         }
         else if ("queue".equals(preview)) showQueue(null);
+        else if ("repeat".equals(preview)) chooseRepeat(profiles.get(0));
+        else if ("repeats".equals(preview)) chooseRepeat();
         else showLimitReached(profiles.get(0).id);
         return true;
     }
