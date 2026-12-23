@@ -212,7 +212,7 @@ public final class MainActivity extends Activity {
             String categoryId = activeChannelFilter.substring("category:".length());
             for (VideoStore.Video video : store.videos(activeProfile))
                 if (categoryId.equals(video.categoryId)) videos.add(video);
-        }
+        } else if (OTHER_FILTER.equals(activeChannelFilter)) videos.addAll(otherVideos(activeProfile));
         if (builtIn(activeProfile, CRUNCHLABS_CHANNEL)
                 && (activeChannelFilter == null || CRUNCHLABS_CHANNEL.equals(activeChannelFilter))) {
             boolean alreadyAdded = false;
@@ -289,7 +289,8 @@ public final class MainActivity extends Activity {
     }
 
     private boolean isChannelVisible(String channelId) {
-        return activeChannelFilter == null || (!activeChannelFilter.startsWith("category:") && activeChannelFilter.equals(channelId));
+        return activeChannelFilter == null || (!activeChannelFilter.startsWith("category:")
+                && !OTHER_FILTER.equals(activeChannelFilter) && activeChannelFilter.equals(channelId));
     }
 
     private boolean isVideoAllowed(String profile, VideoStore.Video video) {
@@ -382,6 +383,18 @@ public final class MainActivity extends Activity {
         return row;
     }
 
+    /** Tab with the rest: videos the parent added one by one that are in no category. */
+    private static final String OTHER_FILTER = "other";
+
+    private List<VideoStore.Video> otherVideos(String profile) {
+        Set<String> categories = new HashSet<>();
+        for (VideoStore.Category category : store.categories(profile)) categories.add(category.id);
+        List<VideoStore.Video> result = new ArrayList<>();
+        for (VideoStore.Video video : store.videos(profile))
+            if (video.categoryId == null || !categories.contains(video.categoryId)) result.add(video);
+        return result;
+    }
+
     private View categoryRow() {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
@@ -391,6 +404,8 @@ public final class MainActivity extends Activity {
             String filter = "category:" + category.id;
             row.addView(categoryChip(category.title, filter.equals(activeChannelFilter), filter));
         }
+        if (!otherVideos(activeProfile).isEmpty())
+            row.addView(categoryChip("Ostatní", OTHER_FILTER.equals(activeChannelFilter), OTHER_FILTER));
         String[][] chips = {{SLIVKI_CHANNEL, "Toto je Slivki"}, {CRUNCHLABS_CHANNEL, "CrunchLabs"},
                 {EVERY_BRICK_CHANNEL, "Every Brick"}, {PAW_PATROL_CZECH_CHANNEL, "Tlapková patrola – česky"},
                 {KIDIBLI_CHANNEL, "Kidibli"}};
