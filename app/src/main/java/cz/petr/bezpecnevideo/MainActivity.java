@@ -242,7 +242,7 @@ public final class MainActivity extends Activity {
         Button parent = profileButton("⚙", L.t("Správce", "Parent area"), Color.rgb(70, 74, 86), null);
         parent.setTextSize(24);
         parent.setContentDescription(L.t("Rodičovská správa – přidat video nebo profil", "Parent area – add a video or profile"));
-        parent.setOnClickListener(v -> requestPin(this::showParentArea));
+        parent.setOnClickListener(v -> requestPin(this::openParentArea));
         LinearLayout.LayoutParams parentSize = new LinearLayout.LayoutParams(dp(150), dp(height));
         parentSize.setMargins(dp(14), 0, dp(14), 0);
         tiles.addView(parent, parentSize);
@@ -264,7 +264,7 @@ public final class MainActivity extends Activity {
             if (profile != null && remaining(profile) <= 0) { showLimitReached(profile); return; }
             activeProfile = profile; activeChannelFilter = null; showLibrary();
         });
-        button.setOnLongClickListener(v -> { requestPin(this::showParentArea); return true; });
+        button.setOnLongClickListener(v -> { requestPin(this::openParentArea); return true; });
         button.setContentDescription(L.t("Otevřít profil ", "Open profile ") + name);
         button.setMaxLines(3);
         button.setAllCaps(false);
@@ -748,46 +748,219 @@ public final class MainActivity extends Activity {
         }
     }
 
-    /** The parent area: only the three everyday actions. Content is managed from the PC page. */
+    /** Parent area tabs: videos and profiles, rules, linking devices, help. */
+    private static final int TAB_VIDEOS = 0, TAB_RULES = 1, TAB_LINK = 2, TAB_HELP = 3;
+    private int parentTab = TAB_VIDEOS;
+
+    private void openParentArea() {
+        parentTab = TAB_VIDEOS;
+        showParentArea();
+    }
+
+    /** The parent area, split into tabs so nothing has to be searched for in one long page. */
     private void showParentArea() {
+        showParentArea(false);
+    }
+
+    private void showParentArea(boolean focusTab) {
         adminSearch = false;
         currentGallery = null;
         LinearLayout content = page();
         content.addView(header(L.t("Správce", "Parent area"), L.t("Hotovo", "Done"), v -> showProfilePicker()));
-        content.addView(space(16));
-        Button add = bigButton(L.t("➕   Přidat nové video", "➕   Add a new video"), Color.rgb(230, 33, 23));
-        add.setOnClickListener(v -> askVideoLink());
-        Button newProfile = bigButton(L.t("👤   Nový profil", "👤   New profile"), Color.rgb(54, 123, 245));
-        newProfile.setOnClickListener(v -> askNewProfile());
-        for (Button button : new Button[]{add, newProfile}) {
-            LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(-1, dp(86));
-            size.setMargins(dp(60), dp(10), dp(60), dp(10));
-            content.addView(button, size);
+
+        String[] names = {L.t("🎬  Videa", "🎬  Videos"), L.t("⏱  Pravidla", "⏱  Rules"),
+                L.t("🔗  Propojení", "🔗  Linking"), L.t("❓  Návod", "❓  Help")};
+        LinearLayout tabs = new LinearLayout(this);
+        Button selectedTab = null;
+        for (int i = 0; i < names.length; i++) {
+            int index = i;
+            Button tab = button(names[i], NAVY);
+            tab.setTextSize(18);
+            boolean selected = i == parentTab;
+            tab.setBackground(tabBackground(selected));
+            tab.setTextColor(selected ? DARK : Color.WHITE);
+            tab.setTypeface(Typeface.DEFAULT, selected ? Typeface.BOLD : Typeface.NORMAL);
+            tab.setOnClickListener(v -> { if (parentTab != index) { parentTab = index; showParentArea(true); } });
+            LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(0, dp(54), 1);
+            size.setMargins(i == 0 ? 0 : dp(6), 0, i == names.length - 1 ? 0 : dp(6), 0);
+            tabs.addView(tab, size);
+            if (selected) selectedTab = tab;
         }
-        LinearLayout small = new LinearLayout(this);
-        small.setGravity(Gravity.CENTER);
-        Button limits = button(L.t("⏱  Časové limity", "⏱  Time limits"), NAVY);
-        limits.setOnClickListener(v -> chooseLimits());
-        Button pin = button(L.t("🔒  Změnit PIN", "🔒  Change PIN"), NAVY);
-        pin.setOnClickListener(v -> changePin());
-        LinearLayout.LayoutParams limitsSize = new LinearLayout.LayoutParams(dp(260), dp(52));
-        limitsSize.setMargins(0, 0, dp(16), 0);
-        small.addView(limits, limitsSize);
-        small.addView(pin, new LinearLayout.LayoutParams(dp(260), dp(52)));
-        LinearLayout.LayoutParams smallSize = new LinearLayout.LayoutParams(-1, -2);
-        smallSize.setMargins(0, dp(14), 0, 0);
-        content.addView(small, smallSize);
-        addPairing(content);
-        if (!television) addHouseholdSync(content);
-        addDeviceMode(content);
-        PhoneVideoServer server = LanService.server();
-        String pc = server != null && server.isOpen() ? L.t("   •   Správa obsahu z PC: ", "   •   Manage from a PC: ") + server.origin() + "/" : "";
-        TextView info = text(L.t("Verze ", "Version ") + installedVersion() + pc, 14, Color.GRAY);
-        info.setGravity(Gravity.CENTER);
-        content.addView(space(18));
-        content.addView(info, wide());
+        LinearLayout column = new LinearLayout(this);
+        column.setOrientation(LinearLayout.VERTICAL);
+        column.addView(tabs, new LinearLayout.LayoutParams(-1, -2));
+        column.addView(space(18));
+
+        View first;
+        switch (parentTab) {
+            case TAB_RULES: first = addRulesTab(column); break;
+            case TAB_LINK: first = addLinkTab(column); break;
+            case TAB_HELP: first = addHelpTab(column); break;
+            default: first = addVideosTab(column);
+        }
+        // A readable column in the middle of a wide TV or tablet screen.
+        int width = Math.min(dp(820), getResources().getDisplayMetrics().widthPixels - dp(40));
+        LinearLayout.LayoutParams columnSize = new LinearLayout.LayoutParams(width, -2);
+        columnSize.gravity = Gravity.CENTER_HORIZONTAL;
+        content.addView(space(8));
+        content.addView(column, columnSize);
         render(scroll(content));
-        add.requestFocus();
+        if (focusTab && selectedTab != null) selectedTab.requestFocus();
+        else if (first != null) first.requestFocus();
+    }
+
+    private android.graphics.drawable.Drawable tabBackground(boolean selected) {
+        android.graphics.drawable.StateListDrawable states = new android.graphics.drawable.StateListDrawable();
+        android.graphics.drawable.GradientDrawable focused = new android.graphics.drawable.GradientDrawable();
+        focused.setColor(ORANGE); focused.setStroke(dp(4), Color.WHITE); focused.setCornerRadius(dp(12));
+        android.graphics.drawable.GradientDrawable normal = new android.graphics.drawable.GradientDrawable();
+        normal.setColor(selected ? ORANGE : SURFACE); normal.setCornerRadius(dp(12));
+        states.addState(new int[]{android.R.attr.state_focused}, focused);
+        states.addState(new int[]{}, normal);
+        return states;
+    }
+
+    /** One tidy row: icon and title, a short explanation below, the whole row is one button. */
+    private LinearLayout settingRow(String title, String subtitle, View.OnClickListener listener) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.VERTICAL);
+        row.setPadding(dp(22), dp(14), dp(22), dp(14));
+        row.setFocusable(true);
+        row.setClickable(true);
+        row.setBackground(rowBackground());
+        TextView name = title(title, 19);
+        row.addView(name);
+        if (subtitle != null && !subtitle.isEmpty()) row.addView(text(subtitle, 14, Color.LTGRAY));
+        row.setOnClickListener(listener);
+        row.setOnFocusChangeListener((v, focused) -> v.animate().scaleX(focused ? 1.02f : 1f).scaleY(focused ? 1.02f : 1f).setDuration(100).start());
+        return row;
+    }
+
+    private android.graphics.drawable.Drawable rowBackground() {
+        android.graphics.drawable.StateListDrawable states = new android.graphics.drawable.StateListDrawable();
+        android.graphics.drawable.GradientDrawable focused = new android.graphics.drawable.GradientDrawable();
+        focused.setColor(Color.rgb(60, 52, 30)); focused.setStroke(dp(3), ORANGE); focused.setCornerRadius(dp(14));
+        android.graphics.drawable.GradientDrawable pressed = new android.graphics.drawable.GradientDrawable();
+        pressed.setColor(Color.rgb(48, 54, 66)); pressed.setCornerRadius(dp(14));
+        android.graphics.drawable.GradientDrawable normal = new android.graphics.drawable.GradientDrawable();
+        normal.setColor(SURFACE); normal.setCornerRadius(dp(14));
+        states.addState(new int[]{android.R.attr.state_focused}, focused);
+        states.addState(new int[]{android.R.attr.state_pressed}, pressed);
+        states.addState(new int[]{}, normal);
+        return states;
+    }
+
+    private void addRow(LinearLayout column, View row) {
+        LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(-1, -2);
+        size.setMargins(0, 0, 0, dp(12));
+        column.addView(row, size);
+    }
+
+    private TextView sectionTitle(String value) {
+        TextView label = text(value, 15, ORANGE);
+        label.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        label.setPadding(dp(4), dp(10), 0, dp(6));
+        return label;
+    }
+
+    private View addVideosTab(LinearLayout column) {
+        LinearLayout add = settingRow(L.t("➕   Přidat nové video", "➕   Add a new video"),
+                L.t("Vložte odkaz z YouTube. Když je odkaz ve schránce, vyplní se sám.",
+                        "Paste a YouTube link. A link on the clipboard is filled in for you."), v -> askVideoLink());
+        addRow(column, add);
+        addRow(column, settingRow(L.t("👤   Nový profil", "👤   New profile"),
+                L.t("Každé dítě může mít vlastní profil s vlastními videi a limitem.",
+                        "Each child can have a profile with its own videos and limit."), v -> askNewProfile()));
+        TextView tip = text(television
+                ? L.t("Tip: videa na TV nejpohodlněji přidáte z počítače nebo telefonu – záložka Propojení.",
+                      "Tip: the easiest way to add videos to the TV is from a computer or phone – see Linking.")
+                : L.t("Tip: v aplikaci YouTube dejte u videa Sdílet → Bezpečné video. Víc v záložce Návod.",
+                      "Tip: in the YouTube app choose Share → Safe Video on a video. More under Help."), 15, Color.LTGRAY);
+        tip.setPadding(dp(4), dp(6), dp(4), 0);
+        column.addView(tip, wide());
+        return add;
+    }
+
+    private View addRulesTab(LinearLayout column) {
+        LinearLayout limits = settingRow(L.t("⏱   Časové limity", "⏱   Time limits"),
+                L.t("Kolik minut denně smí každý profil koukat.", "How many minutes a day each profile may watch."), v -> chooseLimits());
+        addRow(column, limits);
+        addRow(column, settingRow(L.t("🔒   Změnit PIN", "🔒   Change PIN"),
+                L.t("PIN chrání Správce, přidávání videí a odemknutí limitu.", "The PIN protects the parent area, adding videos and extra time."), v -> changePin()));
+        return limits;
+    }
+
+    private View addLinkTab(LinearLayout column) {
+        View first = null;
+        if (!television) {
+            column.addView(sectionTitle(L.t("TV V DOMÁCNOSTI", "TV AT HOME")));
+            first = addHouseholdSync(column);
+        }
+        column.addView(sectionTitle(television ? L.t("POČÍTAČ A TELEFON", "COMPUTER AND PHONE") : L.t("TELEFON", "PHONE")));
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(dp(18), dp(10), dp(18), dp(14));
+        android.graphics.drawable.GradientDrawable cardBackground = new android.graphics.drawable.GradientDrawable();
+        cardBackground.setColor(SURFACE); cardBackground.setCornerRadius(dp(14));
+        card.setBackground(cardBackground);
+        View newCode = addPairing(card);
+        if (first == null) first = newCode;
+        PhoneVideoServer server = LanService.server();
+        if (server != null && server.isOpen()) {
+            TextView pc = text(L.t("Stránka pro počítač (stejná Wi-Fi): ", "Page for a computer (same Wi-Fi): ") + server.origin() + "/", 15, Color.LTGRAY);
+            pc.setGravity(Gravity.CENTER);
+            card.addView(pc, wide());
+        }
+        addRow(column, card);
+        column.addView(sectionTitle(L.t("TOTO ZAŘÍZENÍ", "THIS DEVICE")));
+        addDeviceMode(column);
+        TextView info = text(L.t("Verze ", "Version ") + installedVersion(), 14, Color.GRAY);
+        info.setGravity(Gravity.CENTER);
+        column.addView(info, wide());
+        return first;
+    }
+
+    private View addHelpTab(LinearLayout column) {
+        column.addView(sectionTitle(L.t("JAK PŘIDAT VIDEO", "HOW TO ADD A VIDEO")));
+        helpCard(column, L.t("📱  Z aplikace YouTube (tablet, telefon)", "📱  From the YouTube app (tablet, phone)"),
+                L.t("U videa klepněte na Sdílet → Bezpečné video, zadejte PIN a vyberte profil.",
+                    "On a video tap Share → Safe Video, enter the PIN and choose a profile."));
+        helpCard(column, L.t("🌐  Z prohlížeče", "🌐  From a web browser"),
+                L.t("Najděte video na youtube.com v Chromu a dejte Sdílet → Bezpečné video. YouTube aplikaci k tomu nepotřebujete.",
+                    "Find the video on youtube.com in Chrome and choose Share → Safe Video. The YouTube app is not needed."));
+        helpCard(column, L.t("🔗  Vložením odkazu", "🔗  By pasting a link"),
+                L.t("Zkopírujte odkaz na video, pak Správce → Videa → Přidat nové video. Odkaz se vyplní sám.",
+                    "Copy the video link, then Parent area → Videos → Add a new video. The link is filled in for you."));
+        helpCard(column, L.t("💻  Z počítače nebo telefonu", "💻  From a computer or phone"),
+                L.t("Na stejné Wi-Fi otevřete stránku ze záložky Propojení (nebo naskenujte QR kód) a zadejte kód. Videa přibudou hned.",
+                    "On the same Wi-Fi open the page from the Linking tab (or scan the QR code) and enter the code. Videos appear at once."));
+        helpCard(column, L.t("📺  Tablet a TV spolu", "📺  Tablet and TV together"),
+                L.t("Na tabletu: Propojení → Propojit s TV a zadat kód z TV. Co přidáte na tabletu, objeví se na TV, a naopak.",
+                    "On the tablet: Linking → Link with TV and enter the TV's code. What you add on the tablet appears on the TV, and back."));
+        column.addView(sectionTitle(L.t("AŤ DÍTĚ NEOTEVŘE YOUTUBE", "KEEP THE CHILD OUT OF YOUTUBE")));
+        helpCard(column, L.t("🚫  Vypněte aplikaci YouTube", "🚫  Turn off the YouTube app"),
+                L.t("Nastavení → Aplikace → YouTube → Vypnout. Ikona zmizí a dítě YouTube neotevře.\n"
+                        + "Když chcete přidat video: YouTube zapnete (stejné místo → Zapnout), dáte Sdílet → Bezpečné video a zase vypnete. "
+                        + "Nebo přidejte video z prohlížeče či vložením odkazu – YouTube pak zapínat nemusíte.\n"
+                        + "Vypnutí není chráněné heslem: starší dítě si ho v Nastavení může vrátit.",
+                    "Settings → Apps → YouTube → Disable. The icon disappears and the child cannot open YouTube.\n"
+                        + "To add a video: enable YouTube (same place → Enable), choose Share → Safe Video, then disable it again. "
+                        + "Or add the video from the browser or by pasting a link – then YouTube can stay off.\n"
+                        + "Disabling is not protected by a password: an older child could turn it back on in Settings."));
+        return null;
+    }
+
+    private void helpCard(LinearLayout column, String title, String body) {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(dp(20), dp(12), dp(20), dp(14));
+        card.setFocusable(true); // D-pad on the TV can scroll through the help
+        card.setBackground(rowBackground());
+        card.addView(title(title, 18));
+        TextView text = text(body, 15, Color.LTGRAY);
+        text.setLineSpacing(0, 1.15f);
+        card.addView(text);
+        addRow(column, card);
     }
 
     /** Vložení odkazu přímo v aplikaci (tablet, telefon, TV s klávesnicí); schránka se předvyplní. */
@@ -835,12 +1008,9 @@ public final class MainActivity extends Activity {
         String detected = LanService.detectedTelevision(this) ? L.t("TV", "TV") : L.t("tablet", "tablet");
         String label = "tv".equals(mode) ? L.t("TV", "TV") : "tablet".equals(mode) ? L.t("Tablet", "Tablet")
                 : L.t("Automaticky (", "Automatic (") + detected + ")";
-        Button device = button(L.t("🖥  Zařízení: ", "🖥  Device: ") + label, NAVY);
-        device.setOnClickListener(v -> chooseDeviceMode());
-        LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(dp(360), dp(52));
-        size.gravity = Gravity.CENTER_HORIZONTAL;
-        size.setMargins(0, dp(14), 0, 0);
-        content.addView(device, size);
+        addRow(content, settingRow(L.t("🖥   Zařízení: ", "🖥   Device: ") + label,
+                L.t("TV je centrum domácnosti a nabízí stránku pro PC; tablet se s TV propojí.",
+                    "The TV is the household hub with the PC page; a tablet links with the TV."), v -> chooseDeviceMode()));
     }
 
     private void chooseDeviceMode() {
@@ -866,17 +1036,11 @@ public final class MainActivity extends Activity {
     }
 
     /** Tablet or phone: pairing with the TV, which then shares its profiles and videos with this device. */
-    private void addHouseholdSync(LinearLayout content) {
+    private View addHouseholdSync(LinearLayout content) {
         boolean paired = LibrarySync.paired(this);
-        Button link = button(paired ? L.t("📺  Propojeno s TV", "📺  Linked with TV") : L.t("📺  Propojit s TV", "📺  Link with TV"), NAVY);
-        link.setOnClickListener(v -> { if (LibrarySync.paired(this)) householdOptions(); else findTvForSync(); });
-        LinearLayout.LayoutParams linkSize = new LinearLayout.LayoutParams(dp(300), dp(52));
-        linkSize.gravity = Gravity.CENTER_HORIZONTAL;
-        linkSize.setMargins(0, dp(14), 0, 0);
-        content.addView(link, linkSize);
         String status;
-        if (!paired) status = L.t("Propojený tablet a TV mají společné profily a videa (jen v domácí síti).",
-                "A linked tablet and TV share profiles and videos (home network only).");
+        if (!paired) status = L.t("Tablet a TV pak mají společné profily a videa (jen v domácí síti).",
+                "The tablet and TV then share profiles and videos (home network only).");
         else switch (LibrarySync.state()) {
             case CODE_REJECTED: status = L.t("TV nepřijala kód. Propojte znovu s novým kódem z TV.", "The TV did not accept the code. Link again with the TV's new code."); break;
             case TV_UNREACHABLE: status = L.t("TV teď není dostupná. Sladí se, až bude tablet doma na stejné Wi-Fi.", "The TV is not reachable now. It syncs once this device is on the same home Wi-Fi."); break;
@@ -885,9 +1049,10 @@ public final class MainActivity extends Activity {
                 status = last == 0 ? L.t("Slaďuji s TV…", "Syncing with the TV…") : L.t("Sladěno s TV v ", "Synced with the TV at ")
                         + android.text.format.DateFormat.getTimeFormat(this).format(new java.util.Date(last));
         }
-        TextView note = text(status, 14, Color.GRAY);
-        note.setGravity(Gravity.CENTER);
-        content.addView(note, wide());
+        LinearLayout row = settingRow(paired ? L.t("📺   Propojeno s TV", "📺   Linked with TV") : L.t("📺   Propojit s TV", "📺   Link with TV"),
+                status, v -> { if (LibrarySync.paired(this)) householdOptions(); else findTvForSync(); });
+        addRow(content, row);
+        return row;
     }
 
     private void householdOptions() {
@@ -973,7 +1138,7 @@ public final class MainActivity extends Activity {
     }
 
     /** TV only: pairing code and QR for phones and the PC page, behind the parent PIN. */
-    private void addPairing(LinearLayout content) {
+    private View addPairing(LinearLayout content) {
         String code = store.pairingCode();
         LinearLayout pairing = new LinearLayout(this);
         pairing.setGravity(Gravity.CENTER);
@@ -1009,6 +1174,7 @@ public final class MainActivity extends Activity {
                 content.addView(qrRow, wide());
             } catch (Exception ignored) { } // the code above is enough to pair by hand
         }
+        return newCode;
     }
 
     // ---- Daily screen-time limits per profile ----
