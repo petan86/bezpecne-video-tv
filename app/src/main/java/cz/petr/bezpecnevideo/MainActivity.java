@@ -179,6 +179,8 @@ public final class MainActivity extends Activity {
     // ---- Picture guide: shown once after installation, and again from Parent area → Help ----
 
     private static final int GUIDE_PAGES = 5;
+    /** The guide was opened from the start screen: it returns there, not to Parent area → Help. */
+    private boolean guideFromHome;
 
     /** One page of the guide; {@code firstRun} ends it with setting the PIN, otherwise it returns to Help. */
     private void showGuide(int page, boolean firstRun) {
@@ -263,6 +265,7 @@ public final class MainActivity extends Activity {
         boolean last = page == GUIDE_PAGES - 1;
         Runnable finish = () -> {
             if (firstRun) askFirstPin();
+            else if (guideFromHome) showProfilePicker();
             else { parentTab = TAB_HELP; showParentArea(); }
         };
         if (page > 0) {
@@ -470,7 +473,18 @@ public final class MainActivity extends Activity {
         scroller.setHorizontalScrollBarEnabled(false);
         scroller.setBackgroundColor(DARK);
         scroller.addView(tiles, new FrameLayout.LayoutParams(-2, -1));
-        render(scroller);
+        // Small, out of the way: go through the picture guide again (it only explains, nothing changes).
+        FrameLayout home = new FrameLayout(this);
+        home.setBackgroundColor(DARK);
+        home.addView(scroller, new FrameLayout.LayoutParams(-1, -1));
+        Button guide = button(L.t("❓  Znovu projít průvodce", "❓  Show the guide again"), NAVY);
+        guide.setTextSize(15);
+        guide.setOnClickListener(v -> { guideFromHome = true; showGuide(0, false); });
+        FrameLayout.LayoutParams guideSize = new FrameLayout.LayoutParams(-2, dp(46), Gravity.BOTTOM | Gravity.END);
+        guideSize.setMargins(0, 0, dp(24), dp(20));
+        guide.setPadding(dp(18), 0, dp(18), 0);
+        home.addView(guide, guideSize);
+        render(home);
         if (first != null) first.requestFocus();
         onProfilePicker = true;
     }
@@ -1142,7 +1156,7 @@ public final class MainActivity extends Activity {
     private View addHelpTab(LinearLayout column) {
         LinearLayout guide = settingRow(L.t("🖼   Obrázkový průvodce", "🖼   Picture guide"),
                 L.t("Pět obrázků, jak aplikace funguje – stejné jako po instalaci.", "Five pictures of how the app works – the same as after installing."),
-                v -> showGuide(0, false));
+                v -> { guideFromHome = false; showGuide(0, false); });
         addRow(column, guide);
         column.addView(sectionTitle(L.t("JAK PŘIDAT VIDEO", "HOW TO ADD A VIDEO")));
         helpCard(column, L.t("📱  Z aplikace YouTube (tablet, telefon)", "📱  From the YouTube app (tablet, phone)"),
