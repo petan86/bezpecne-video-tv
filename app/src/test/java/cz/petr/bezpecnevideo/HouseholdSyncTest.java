@@ -185,6 +185,21 @@ public class HouseholdSyncTest {
         assertFalse(tv.setDailyLimit(anicka, 5000));
     }
 
+    @Test public void repeatModeIsSharedWithTheTv() throws Exception {
+        VideoStore tv = new VideoStore(memoryPrefs()), tablet = new VideoStore(memoryPrefs());
+        String anicka = tablet.addProfile("Anička", "🦄");
+        tablet.setRepeatMode(anicka, VideoStore.REPEAT_HIDE);
+        tablet.startSync("http://tv:32797", "759993");
+        sync(tablet, tv);
+        assertEquals("a mode set before pairing reaches the TV", VideoStore.REPEAT_HIDE, tv.repeatMode(anicka));
+        tv.setRepeatMode(anicka, VideoStore.REPEAT_LAST);
+        sync(tablet, tv);
+        assertEquals(VideoStore.REPEAT_LAST, tablet.repeatMode(anicka));
+        assertFalse(tv.setRepeatMode(anicka, 7));
+        assertFalse(tv.apply(new org.json.JSONObject().put("op", "setRepeat").put("profile", anicka).put("mode", "x")));
+        assertEquals(VideoStore.REPEAT_LAST, tv.repeatMode(anicka));
+    }
+
     @Test public void invalidChangesFromTheNetworkAreIgnored() throws Exception {
         VideoStore tv = new VideoStore(memoryPrefs());
         assertFalse(tv.apply(new org.json.JSONObject().put("op", "addVideo").put("profile", tv.addProfile("Děti", "🐻")).put("id", "<script>")));

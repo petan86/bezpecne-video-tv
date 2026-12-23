@@ -24,6 +24,17 @@ public class WatchHistoryTest {
                     throw new UnsupportedOperationException(method.getName());
                 });
     }
+    @Test public void rememberesVideosFinishedTodayOrYesterday() {
+        WatchHistory history = new WatchHistory(memoryPrefs());
+        history.save("matysek", video, 120, 600, false);
+        assertTrue("half watched does not count", history.watchedRecently("matysek").isEmpty());
+        history.save("matysek", video, 590, 600, false);
+        assertTrue(history.watchedRecently("matysek").contains(video.id));
+        assertTrue("other profiles are separate", history.watchedRecently("filipek").isEmpty());
+        String today = WatchHistory.day(0);
+        assertTrue(history.watchedOn("matysek", WatchHistory.day(1), today).contains(video.id));
+        assertFalse("two days later it shows normally again", history.watchedOn("matysek", WatchHistory.day(2), WatchHistory.day(1)).contains(video.id));
+    }
     @Test public void independentProfilesSurviveStoreRecreation() {
         SharedPreferences prefs = memoryPrefs();
         WatchHistory first = new WatchHistory(prefs);

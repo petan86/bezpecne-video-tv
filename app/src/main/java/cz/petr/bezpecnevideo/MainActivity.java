@@ -706,6 +706,25 @@ public final class MainActivity extends Activity {
             for (VideoStore.Video video : store.videos(activeProfile))
                 if (categoryId.equals(video.categoryId)) videos.add(video);
         }
+        // Videos watched to the end today or yesterday: last and faded, or hidden (per profile).
+        int repeat = store.repeatMode(activeProfile);
+        java.util.Set<String> recent = repeat == VideoStore.REPEAT_ALL ? java.util.Collections.emptySet()
+                : history.watchedRecently(activeProfile);
+        java.util.Set<String> faded = java.util.Collections.emptySet();
+        String allWatched = null;
+        if (!recent.isEmpty()) {
+            List<VideoStore.Video> fresh = new ArrayList<>(), seen = new ArrayList<>();
+            for (VideoStore.Video video : videos) (recent.contains(video.id) ? seen : fresh).add(video);
+            if (repeat == VideoStore.REPEAT_HIDE && !fresh.isEmpty()) videos = fresh;
+            else {
+                if (repeat == VideoStore.REPEAT_HIDE && !seen.isEmpty())
+                    allWatched = L.t("Všechna videa už jsi dnes nebo včera viděl(a) – tady jsou znovu",
+                            "You have watched every video today or yesterday – here they are again");
+                videos = new ArrayList<>(fresh);
+                videos.addAll(seen);
+                faded = recent;
+            }
+        }
         LinearLayout content = page();
         content.addView(tvHomeHeader());
         content.addView(space(12));
@@ -718,6 +737,8 @@ public final class MainActivity extends Activity {
         content = footer;
         content.setTag(grid);
         grid.addVideos(videos, 0);
+        grid.faded(faded);
+        if (allWatched != null) grid.listTitle(allWatched);
         refreshHistory();
         render(grid);
         {
@@ -1714,6 +1735,9 @@ public final class MainActivity extends Activity {
         LinearLayout limits = settingRow(L.t("⏱   Časové limity", "⏱   Time limits"),
                 L.t("Kolik minut denně smí každý profil koukat.", "How many minutes a day each profile may watch."), v -> chooseLimits());
         addRow(column, limits);
+        addRow(column, settingRow(L.t("🔁   Opakování videí", "🔁   Repeating videos"),
+                L.t("Videa, která dítě dnes nebo včera dokoukalo: nechat, dát na konec, nebo skrýt.",
+                        "Videos the child finished today or yesterday: keep, move to the end, or hide."), v -> chooseRepeat()));
         addRow(column, settingRow(L.t("🔒   Změnit PIN", "🔒   Change PIN"),
                 L.t("PIN chrání Správce, přidávání videí a odemknutí limitu.", "The PIN protects the parent area, adding videos and extra time."), v -> changePin()));
         return limits;
@@ -2120,6 +2144,43 @@ public final class MainActivity extends Activity {
         };
         view.setContentDescription(L.t("Obrázek: přesýpací hodiny, písek už je celý dole", "Picture: an hourglass with all the sand at the bottom"));
         return view;
+    }
+
+    private static String repeatLabel(int mode) {
+        switch (mode) {
+            case VideoStore.REPEAT_LAST: return L.t("zhlédnutá na konec", "watched ones last");
+            case VideoStore.REPEAT_HIDE: return L.t("skrýt zhlédnutá", "hide watched ones");
+            default: return L.t("ukazovat vše", "show everything");
+        }
+    }
+
+    /** Parent area → Rules → Repeating videos: one of three modes for each profile. */
+    private void chooseRepeat() {
+        List<VideoStore.Profile> profiles = store.profiles();
+        if (profiles.isEmpty()) { Toast.makeText(this, L.t("Nejdřív vytvořte profil dítěte.", "Create a child profile first."), Toast.LENGTH_LONG).show(); return; }
+        String[] labels = new String[profiles.size()];
+        for (int i = 0; i < labels.length; i++)
+            labels[i] = profiles.get(i).emoji + "   " + profiles.get(i).name + "  –  " + repeatLabel(store.repeatMode(profiles.get(i).id));
+        new AlertDialog.Builder(this).setTitle(L.t("Opakování videí", "Repeating videos"))
+                .setItems(labels, (dialog, which) -> chooseRepeat(profiles.get(which)))
+                .setNegativeButton(L.t("Zavřít", "Close"), null).show();
+    }
+
+    private void chooseRepeat(VideoStore.Profile profile) {
+        String[] options = {
+                L.t("🔁  Ukazovat vše\nVšechna videa jako dosud.", "🔁  Show everything\nAll videos as before."),
+                L.t("⬇  Zhlédnutá na konec\nDnes a včera dokoukaná videa jsou až na konci, ztlumená a s ✓.",
+                        "⬇  Watched ones last\nVideos finished today or yesterday go to the end, faded, with ✓."),
+                L.t("🙈  Skrýt zhlédnutá\nDnes a včera dokoukaná videa se neukážou. Když by nezbylo nic, ukážou se všechna.",
+                        "🙈  Hide watched ones\nVideos finished today or yesterday are hidden. If nothing were left, all are shown.")};
+        new AlertDialog.Builder(this).setTitle(profile.emoji + "  " + profile.name)
+                .setSingleChoiceItems(options, store.repeatMode(profile.id), (dialog, which) -> {
+                    store.setRepeatMode(profile.id, which);
+                    dialog.dismiss();
+                    Toast.makeText(this, profile.name + ": " + repeatLabel(which), Toast.LENGTH_SHORT).show();
+                    chooseRepeat();
+                })
+                .setNegativeButton(L.t("Zrušit", "Cancel"), null).show();
     }
 
     private void allowMoreTime(String profile) {

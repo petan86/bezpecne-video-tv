@@ -129,7 +129,7 @@ final class VideoStore {
         } catch (JSONException impossible) { return false; }
         prefs.edit().putString("custom_profiles", values.toString())
                 .remove("videos_" + id).remove("channels_" + id).remove("categories_" + id)
-                .remove("removed_builtin_" + id).remove("limit_" + id).apply();
+                .remove("removed_builtin_" + id).remove("limit_" + id).remove("repeat_" + id).apply();
         journal("removeProfile", "id", id);
         return true;
     }
@@ -348,6 +348,22 @@ final class VideoStore {
     /** Daily screen-time limit of a profile in minutes; 0 means no limit. Shared with paired devices. */
     synchronized int dailyLimit(String profile) { return prefs.getInt("limit_" + profile, 0); }
 
+    /** How watched videos show for a profile: everything, watched ones last, or watched ones hidden. */
+    static final int REPEAT_ALL = 0, REPEAT_LAST = 1, REPEAT_HIDE = 2;
+
+    synchronized int repeatMode(String profile) {
+        int mode = prefs.getInt("repeat_" + profile, REPEAT_ALL);
+        return mode < REPEAT_ALL || mode > REPEAT_HIDE ? REPEAT_ALL : mode;
+    }
+
+    synchronized boolean setRepeatMode(String profile, int mode) {
+        if (!validProfile(profile) || mode < REPEAT_ALL || mode > REPEAT_HIDE) return false;
+        if (repeatMode(profile) == mode) return true;
+        prefs.edit().putInt("repeat_" + profile, mode).apply();
+        journal("setRepeat", "profile", profile, "mode", Integer.toString(mode));
+        return true;
+    }
+
     synchronized boolean setDailyLimit(String profile, int minutes) {
         if (!validProfile(profile) || minutes < 0 || minutes > 600) return false;
         if (dailyLimit(profile) == minutes) return true;
@@ -465,6 +481,8 @@ final class VideoStore {
                         ops.put(op("addChannel").put("profile", profile.id).put("id", channel.id).put("title", channel.title));
                     if (dailyLimit(profile.id) > 0)
                         ops.put(op("setLimit").put("profile", profile.id).put("minutes", Integer.toString(dailyLimit(profile.id))));
+                    if (repeatMode(profile.id) != REPEAT_ALL)
+                        ops.put(op("setRepeat").put("profile", profile.id).put("mode", Integer.toString(repeatMode(profile.id))));
                     for (String removed : prefs.getStringSet("removed_builtin_" + profile.id, java.util.Collections.emptySet()))
                         ops.put(op("removeBuiltIn").put("profile", profile.id).put("id", removed));
                 }
@@ -525,7 +543,8 @@ final class VideoStore {
                         .put("categories", new JSONArray(prefs.getString("categories_" + profile.id, "[]")))
                         .put("removedBuiltin", new JSONArray(prefs.getStringSet("removed_builtin_" + profile.id,
                                 java.util.Collections.emptySet())))
-                        .put("limit", prefs.getInt("limit_" + profile.id, 0)));
+                        .put("limit", prefs.getInt("limit_" + profile.id, 0))
+                        .put("repeat", repeatMode(profile.id)));
             }
             result.put("profiles", custom).put("library", library);
         } catch (JSONException ignored) { }
@@ -554,7 +573,8 @@ final class VideoStore {
         for (Profile profile : profiles())
             if (profile.custom && !keep.contains(profile.id))
                 edit.remove("videos_" + profile.id).remove("channels_" + profile.id)
-                        .remove("categories_" + profile.id).remove("removed_builtin_" + profile.id).remove("limit_" + profile.id);
+                        .remove("categories_" + profile.id).remove("removed_builtin_" + profile.id).remove("limit_" + profile.id)
+                        .remove("repeat_" + profile.id);
         edit.putString("custom_profiles", profilesOut.toString());
         java.util.List<String> ids = new ArrayList<>(keep);
         ids.add(MATYSEK); ids.add(FILIPEK); ids.add(HUDBA);
@@ -570,6 +590,8 @@ final class VideoStore {
             edit.putStringSet("removed_builtin_" + id, removed);
             int limit = data.optInt("limit", 0);
             edit.putInt("limit_" + id, limit < 0 || limit > 600 ? 0 : limit);
+            int repeat = data.optInt("repeat", REPEAT_ALL);
+            edit.putInt("repeat_" + id, repeat < REPEAT_ALL || repeat > REPEAT_HIDE ? REPEAT_ALL : repeat);
         }
         edit.commit();
         JSONArray local = pendingOps();
@@ -619,6 +641,11 @@ final class VideoStore {
             case "moveVideo": return moveVideo(profile, id, change.optString("category"));
             case "editCategory":
                 return editCategory(profile, id, limit(title, 60), change.optString("emoji", TAB_EMOJI[0]), change.optInt("color", TAB_COLORS[0]));
+            case "setRepeat": {
+                int mode;
+                try { mode = Integer.parseInt(change.optString("mode")); } catch (NumberFormatException invalid) { return false; }
+                return setRepeatMode(profile, mode);
+            }
             case "setLimit": {
                 int minutes;
                 try { minutes = Integer.parseInt(change.optString("minutes")); } catch (NumberFormatException invalid) { return false; }

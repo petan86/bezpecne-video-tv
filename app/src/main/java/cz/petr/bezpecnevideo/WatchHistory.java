@@ -28,6 +28,47 @@ final class WatchHistory {
         current.removeIf(entry -> entry.video.id.equals(video.id));
         current.add(0, new Entry(video, Math.min(position, duration), duration, completed));
         write(profile, current);
+        if (completed) markWatched(profile, video.id, day(0));
+    }
+
+    // ---- Which day a video was watched to the end, for "watched videos last / hidden" ----
+
+    /** "2026-12-23" for today ({@code offset} 0) or yesterday (-1). */
+    static String day(int offset) {
+        java.util.Calendar calendar = java.util.Calendar.getInstance();
+        calendar.add(java.util.Calendar.DAY_OF_YEAR, offset);
+        return new java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.ROOT).format(calendar.getTime());
+    }
+
+    void markWatched(String profile, String id, String today) {
+        JSONObject days;
+        try { days = new JSONObject(prefs.getString("days_" + profile, "{}")); } catch (Exception broken) { days = new JSONObject(); }
+        JSONObject kept = new JSONObject();
+        java.util.Iterator<String> keys = days.keys();
+        // keep only recent days so the list stays small
+        String oldest = day(-3);
+        while (keys.hasNext()) {
+            String key = keys.next(), value = days.optString(key);
+            if (value.compareTo(oldest) >= 0) try { kept.put(key, value); } catch (Exception ignored) { }
+        }
+        try { kept.put(id, today); } catch (Exception ignored) { }
+        prefs.edit().putString("days_" + profile, kept.toString()).apply();
+    }
+
+    /** Videos the profile watched to the end today or yesterday. */
+    java.util.Set<String> watchedRecently(String profile) { return watchedOn(profile, day(0), day(-1)); }
+
+    java.util.Set<String> watchedOn(String profile, String today, String yesterday) {
+        java.util.Set<String> result = new java.util.HashSet<>();
+        try {
+            JSONObject days = new JSONObject(prefs.getString("days_" + profile, "{}"));
+            java.util.Iterator<String> keys = days.keys();
+            while (keys.hasNext()) {
+                String key = keys.next(), value = days.optString(key);
+                if (value.equals(today) || value.equals(yesterday)) result.add(key);
+            }
+        } catch (Exception ignored) { }
+        return result;
     }
 
     void remove(String profile, String id) {
@@ -36,7 +77,7 @@ final class WatchHistory {
         write(profile, current);
     }
 
-    void clear(String profile) { prefs.edit().remove(profile).apply(); }
+    void clear(String profile) { prefs.edit().remove(profile).remove("days_" + profile).apply(); }
 
     private void write(String profile, List<Entry> entries) {
         prefs.edit().putString(profile, encode(entries)).apply();

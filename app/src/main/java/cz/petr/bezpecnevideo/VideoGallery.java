@@ -63,6 +63,11 @@ final class VideoGallery extends RecyclerView {
     /** Heading above the video grid (the parent's search shows "Výsledky hledání"). */
     void listTitle(String title) { listTitle = title; rebuild(); }
 
+    /** Videos shown faded with "✓ watched" (watched today or yesterday, listed last). */
+    private java.util.Set<String> faded = java.util.Collections.emptySet();
+
+    void faded(java.util.Set<String> ids) { faded = ids; rebuild(); }
+
     void history(List<WatchHistory.Entry> all, List<WatchHistory.Entry> allowedContinuing) {
         progress.clear();
         for (WatchHistory.Entry entry : all) progress.put(entry.video.id, entry);
@@ -204,6 +209,9 @@ final class VideoGallery extends RecyclerView {
             holder.bar.setProgress(row.percent);
             holder.bar.setVisibility(row.percent > 0 ? View.VISIBLE : View.INVISIBLE);
             holder.itemView.setContentDescription(holder.title.getText() + ". " + row.subtitle);
+            boolean dim = row.key.startsWith("video:") && faded.contains(row.video.id);
+            holder.itemView.setAlpha(dim ? 0.45f : 1f);
+            if (dim) holder.subtitle.setText(L.t("✓ Už viděl(a)", "✓ Already watched"));
             holder.itemView.setBackgroundColor(holder.itemView.hasFocus() ? Color.rgb(92, 61, 10) : Color.rgb(28, 31, 38));
             if (!holder.itemView.hasFocus()) { holder.itemView.setScaleX(1); holder.itemView.setScaleY(1); }
             if (row.key.equals(focusKey)) holder.itemView.post(() -> {
