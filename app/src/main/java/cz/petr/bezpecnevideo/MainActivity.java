@@ -1577,6 +1577,7 @@ public final class MainActivity extends Activity {
                 sand.quadTo(cx + 20 * u, glassBottom - 34 * u, cx + half + 4 * u, glassBottom - 30 * u);
                 sand.lineTo(cx + half + 4 * u, glassBottom + 2 * u);
                 sand.close();
+                paint.setColor(Color.WHITE); // opaque: the glass colour above is see-through
                 paint.setShader(new android.graphics.LinearGradient(0, glassBottom - 56 * u, 0, glassBottom,
                         Color.rgb(255, 214, 120), Color.rgb(232, 160, 50), android.graphics.Shader.TileMode.CLAMP));
                 canvas.drawPath(sand, paint);
