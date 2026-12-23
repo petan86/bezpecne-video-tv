@@ -127,7 +127,7 @@ public final class MainActivity extends Activity {
         LibrarySync.setListener(this::refreshAfterChange);
         LanService.start(this);
         // Veřejná verze nemá výchozí PIN: rodič si ho nastaví hned při prvním spuštění.
-        if (!store.hasPin()) askFirstPin();
+        if (!store.hasPin()) showGuide(0, true);
         else handleShared(getIntent());
     }
 
@@ -174,6 +174,225 @@ public final class MainActivity extends Activity {
                 if (ok && done != null) done.run();
             });
         }));
+    }
+
+    // ---- Picture guide: shown once after installation, and again from Parent area → Help ----
+
+    private static final int GUIDE_PAGES = 5;
+
+    /** One page of the guide; {@code firstRun} ends it with setting the PIN, otherwise it returns to Help. */
+    private void showGuide(int page, boolean firstRun) {
+        adminSearch = false;
+        currentGallery = null;
+        LinearLayout screen = page();
+        screen.setGravity(Gravity.CENTER);
+        String title, body;
+        View picture;
+        switch (page) {
+            case 1:
+                if (television) {
+                    picture = guideEmojiRow("💻", "📱", "➜", "📺");
+                    title = L.t("Videa posíláte z počítače nebo telefonu", "Send videos from a computer or phone");
+                    body = L.t("Ve Správci (záložka Propojení) najdete adresu stránky a QR kód. Na stejné Wi-Fi tam vložíte odkaz z YouTube a video je hned na TV.",
+                            "The Parent area (Linking tab) shows a page address and a QR code. On the same Wi-Fi paste a YouTube link there and the video is on the TV at once.");
+                } else {
+                    picture = guideShareSheet();
+                    title = L.t("Video přidáte přes Sdílet", "Add a video with Share");
+                    body = L.t("V aplikaci YouTube nebo v prohlížeči klepněte u videa na Sdílet a vyberte Bezpečné video. Zadáte PIN a vyberete, kterému dítěti video patří.",
+                            "In the YouTube app or a browser tap Share on a video and choose Safe Video. Enter the PIN and pick which child it is for.");
+                }
+                break;
+            case 2:
+                picture = guideProfiles();
+                title = L.t("Každé dítě má svůj profil", "Every child has a profile");
+                body = L.t("Profil má vlastní videa, kategorie a denní časový limit. Když čas vyprší, aplikace dítěti řekne, že pro dnešek je hotovo.",
+                        "A profile has its own videos, categories and daily time limit. When the time is up, the app tells the child that's all for today.");
+                break;
+            case 3:
+                picture = guideEmojiRow("📱", "⇄", "📺");
+                title = L.t("Tablet a TV si rozumí", "Tablet and TV work together");
+                body = L.t("Propojte tablet s TV (Správce → Propojení). Co přidáte na jednom, objeví se i na druhém. Jen v domácí síti, bez cloudu a bez účtů.",
+                        "Link the tablet with the TV (Parent area → Linking). What you add on one appears on the other. Home network only, no cloud, no accounts.");
+                break;
+            case 4:
+                picture = guidePin();
+                title = L.t("Všechno hlídá rodičovský PIN", "The parent PIN guards everything");
+                body = firstRun
+                        ? L.t("Do Správce (⚙ na úvodní obrazovce) se dostanete jen s PINem. Teď si ho nastavíte. Celý návod najdete ve Správci v záložce Návod.",
+                              "The Parent area (⚙ on the start screen) opens only with the PIN. You will set it now. The full help is in the Parent area under Help.")
+                        : L.t("Do Správce (⚙ na úvodní obrazovce) se dostanete jen s PINem. Děti ho nemají znát.",
+                              "The Parent area (⚙ on the start screen) opens only with the PIN. Children should not know it.");
+                break;
+            default:
+                ImageView icon = new ImageView(this);
+                icon.setImageResource(cz.petr.bezpecnevideo.R.drawable.app_icon);
+                picture = icon;
+                title = L.t("Vítejte v Bezpečném videu", "Welcome to Safe Video");
+                body = L.t("Děti tu vidí jen videa, která jim sami povolíte. Žádná doporučená videa, žádné vyhledávání, žádné nekonečné posouvání.",
+                        "Children see only the videos you allow. No recommended videos, no search, no endless scrolling.");
+        }
+        LinearLayout.LayoutParams pictureSize = picture instanceof ImageView
+                ? new LinearLayout.LayoutParams(dp(180), dp(180)) : new LinearLayout.LayoutParams(-2, dp(180));
+        pictureSize.gravity = Gravity.CENTER_HORIZONTAL;
+        screen.addView(picture, pictureSize);
+        screen.addView(space(22));
+        TextView heading = title(title, 28);
+        heading.setGravity(Gravity.CENTER);
+        screen.addView(heading, wide());
+        TextView text = text(body, 18, Color.LTGRAY);
+        text.setGravity(Gravity.CENTER);
+        text.setLineSpacing(0, 1.2f);
+        int width = Math.min(dp(700), getResources().getDisplayMetrics().widthPixels - dp(40));
+        LinearLayout.LayoutParams textSize = new LinearLayout.LayoutParams(width, -2);
+        textSize.gravity = Gravity.CENTER_HORIZONTAL;
+        screen.addView(text, textSize);
+        screen.addView(space(18));
+
+        TextView dots = new TextView(this);
+        StringBuilder dotText = new StringBuilder();
+        for (int i = 0; i < GUIDE_PAGES; i++) dotText.append(i == page ? "●" : "○").append(i < GUIDE_PAGES - 1 ? "  " : "");
+        dots.setText(dotText);
+        dots.setTextColor(ORANGE);
+        dots.setTextSize(18);
+        dots.setGravity(Gravity.CENTER);
+        screen.addView(dots, wide());
+        screen.addView(space(14));
+
+        LinearLayout buttons = new LinearLayout(this);
+        buttons.setGravity(Gravity.CENTER);
+        boolean last = page == GUIDE_PAGES - 1;
+        Runnable finish = () -> {
+            if (firstRun) askFirstPin();
+            else { parentTab = TAB_HELP; showParentArea(); }
+        };
+        if (page > 0) {
+            Button back = button(L.t("←  Zpět", "←  Back"), NAVY);
+            back.setOnClickListener(v -> showGuide(page - 1, firstRun));
+            buttons.addView(back, guideButtonSize());
+        } else {
+            Button skip = button(L.t("Přeskočit", "Skip"), NAVY);
+            skip.setOnClickListener(v -> finish.run());
+            buttons.addView(skip, guideButtonSize());
+        }
+        Button next = button(last ? (firstRun ? L.t("Nastavit PIN  →", "Set the PIN  →") : L.t("Hotovo", "Done"))
+                : L.t("Další  →", "Next  →"), NAVY);
+        next.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        next.setOnClickListener(v -> { if (last) finish.run(); else showGuide(page + 1, firstRun); });
+        buttons.addView(next, guideButtonSize());
+        screen.addView(buttons, wide());
+        render(scroll(screen));
+        next.requestFocus();
+    }
+
+    private LinearLayout.LayoutParams guideButtonSize() {
+        LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(dp(210), dp(56));
+        size.setMargins(dp(10), 0, dp(10), 0);
+        return size;
+    }
+
+    private android.graphics.drawable.GradientDrawable rounded(int color, int radius) {
+        android.graphics.drawable.GradientDrawable shape = new android.graphics.drawable.GradientDrawable();
+        shape.setColor(color);
+        shape.setCornerRadius(dp(radius));
+        return shape;
+    }
+
+    private View guideEmojiRow(String... parts) {
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER);
+        for (String part : parts) {
+            boolean arrow = part.equals("➜") || part.equals("⇄");
+            TextView item = text(part, arrow ? 48 : 80, arrow ? ORANGE : Color.WHITE);
+            item.setPadding(dp(12), 0, dp(12), 0);
+            row.addView(item);
+        }
+        return row;
+    }
+
+    /** A drawing of the system Share panel with Safe Video highlighted. */
+    private View guideShareSheet() {
+        LinearLayout sheet = new LinearLayout(this);
+        sheet.setOrientation(LinearLayout.VERTICAL);
+        sheet.setPadding(dp(22), dp(12), dp(22), dp(12));
+        sheet.setBackground(rounded(SURFACE, 18));
+        TextView label = text(L.t("Sdílet", "Share"), 15, Color.LTGRAY);
+        sheet.addView(label);
+        LinearLayout apps = new LinearLayout(this);
+        apps.setGravity(Gravity.CENTER_VERTICAL);
+        String[][] others = {{"📋", L.t("Kopírovat", "Copy")}, {"💬", L.t("Zprávy", "Messages")}};
+        for (String[] other : others) apps.addView(guideShareApp(text(other[0], 34, Color.WHITE), other[1], false));
+        ImageView ours = new ImageView(this);
+        ours.setImageResource(cz.petr.bezpecnevideo.R.drawable.app_icon);
+        apps.addView(guideShareApp(ours, L.t("Bezpečné video", "Safe Video"), true));
+        apps.addView(guideShareApp(text("✉", 34, Color.WHITE), L.t("E-mail", "Email"), false));
+        sheet.addView(apps);
+        return sheet;
+    }
+
+    private View guideShareApp(View picture, String name, boolean highlighted) {
+        LinearLayout app = new LinearLayout(this);
+        app.setOrientation(LinearLayout.VERTICAL);
+        app.setGravity(Gravity.CENTER);
+        app.setPadding(dp(10), dp(8), dp(10), dp(8));
+        if (highlighted) {
+            android.graphics.drawable.GradientDrawable ring = rounded(Color.rgb(60, 52, 30), 14);
+            ring.setStroke(dp(3), ORANGE);
+            app.setBackground(ring);
+        }
+        LinearLayout.LayoutParams pictureSize = new LinearLayout.LayoutParams(dp(64), dp(64));
+        app.addView(picture, pictureSize);
+        if (picture instanceof TextView) ((TextView) picture).setGravity(Gravity.CENTER);
+        TextView label = text(name, 13, highlighted ? Color.WHITE : Color.LTGRAY);
+        label.setGravity(Gravity.CENTER);
+        app.addView(label);
+        LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(dp(110), -2);
+        size.setMargins(dp(4), 0, dp(4), 0);
+        app.setLayoutParams(size);
+        return app;
+    }
+
+    /** A drawing of the start screen: two child profiles, the time limit and the parent tile. */
+    private View guideProfiles() {
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER);
+        String[][] tiles = {{"🐻", L.t("Anička", "Anna"), "⏱ 45 min"}, {"🚀", L.t("Tomík", "Tom"), "⏱ 30 min"}, {"⚙", L.t("Správce", "Parent"), "🔒"}};
+        int[] colors = {0xFFE07A2E, 0xFF2BA8B8, Color.rgb(70, 74, 86)};
+        for (int i = 0; i < tiles.length; i++) {
+            LinearLayout tile = new LinearLayout(this);
+            tile.setOrientation(LinearLayout.VERTICAL);
+            tile.setGravity(Gravity.CENTER);
+            tile.setBackground(rounded(colors[i], 18));
+            TextView emoji = text(tiles[i][0], 44, Color.WHITE);
+            emoji.setGravity(Gravity.CENTER);
+            tile.addView(emoji);
+            TextView name = title(tiles[i][1], 17);
+            name.setGravity(Gravity.CENTER);
+            tile.addView(name);
+            TextView badge = text(tiles[i][2], 14, Color.WHITE);
+            badge.setGravity(Gravity.CENTER);
+            tile.addView(badge);
+            LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(dp(140), dp(170));
+            size.setMargins(dp(10), 0, dp(10), 0);
+            row.addView(tile, size);
+        }
+        return row;
+    }
+
+    /** A drawing of the PIN prompt. */
+    private View guidePin() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setGravity(Gravity.CENTER);
+        box.setPadding(dp(40), dp(14), dp(40), dp(14));
+        box.setBackground(rounded(SURFACE, 18));
+        TextView lock = text("🔒", 56, Color.WHITE);
+        lock.setGravity(Gravity.CENTER);
+        box.addView(lock);
+        TextView dots = title("●  ●  ●  ●", 26);
+        dots.setTextColor(ORANGE);
+        dots.setGravity(Gravity.CENTER);
+        box.addView(dots);
+        return box;
     }
 
     /** První spuštění: rodič nastaví PIN a pak založí první profil. */
@@ -921,6 +1140,10 @@ public final class MainActivity extends Activity {
     }
 
     private View addHelpTab(LinearLayout column) {
+        LinearLayout guide = settingRow(L.t("🖼   Obrázkový průvodce", "🖼   Picture guide"),
+                L.t("Pět obrázků, jak aplikace funguje – stejné jako po instalaci.", "Five pictures of how the app works – the same as after installing."),
+                v -> showGuide(0, false));
+        addRow(column, guide);
         column.addView(sectionTitle(L.t("JAK PŘIDAT VIDEO", "HOW TO ADD A VIDEO")));
         helpCard(column, L.t("📱  Z aplikace YouTube (tablet, telefon)", "📱  From the YouTube app (tablet, phone)"),
                 L.t("U videa klepněte na Sdílet → Bezpečné video, zadejte PIN a vyberte profil.",
@@ -947,7 +1170,7 @@ public final class MainActivity extends Activity {
                         + "To add a video: enable YouTube (same place → Enable), choose Share → Safe Video, then disable it again. "
                         + "Or add the video from the browser or by pasting a link – then YouTube can stay off.\n"
                         + "Disabling is not protected by a password: an older child could turn it back on in Settings."));
-        return null;
+        return guide;
     }
 
     private void helpCard(LinearLayout column, String title, String body) {
