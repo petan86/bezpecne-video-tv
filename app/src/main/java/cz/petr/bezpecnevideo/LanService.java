@@ -52,7 +52,25 @@ public final class LanService extends Service {
         }
     };
 
+    /** Parent's choice in the Parent area: "tv", "tablet", or automatic detection when empty. */
+    static final String DEVICE_PREFS = "device", DEVICE_MODE = "mode";
+
+    static String deviceMode(Context context) {
+        return context.getSharedPreferences(DEVICE_PREFS, MODE_PRIVATE).getString(DEVICE_MODE, "");
+    }
+
+    static void setDeviceMode(Context context, String mode) {
+        context.getSharedPreferences(DEVICE_PREFS, MODE_PRIVATE).edit().putString(DEVICE_MODE, mode).commit();
+    }
+
     static boolean isTelevision(Context context) {
+        String mode = deviceMode(context);
+        if ("tv".equals(mode)) return true;
+        if ("tablet".equals(mode)) return false;
+        return detectedTelevision(context);
+    }
+
+    static boolean detectedTelevision(Context context) {
         android.app.UiModeManager mode = (android.app.UiModeManager) context.getSystemService(UI_MODE_SERVICE);
         return (mode != null && mode.getCurrentModeType() == Configuration.UI_MODE_TYPE_TELEVISION)
                 || context.getPackageManager().hasSystemFeature(PackageManager.FEATURE_LEANBACK);

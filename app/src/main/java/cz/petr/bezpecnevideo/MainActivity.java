@@ -779,6 +779,7 @@ public final class MainActivity extends Activity {
         content.addView(small, smallSize);
         addPairing(content);
         if (!television) addHouseholdSync(content);
+        addDeviceMode(content);
         PhoneVideoServer server = LanService.server();
         String pc = server != null && server.isOpen() ? L.t("   •   Správa obsahu z PC: ", "   •   Manage from a PC: ") + server.origin() + "/" : "";
         TextView info = text(L.t("Verze ", "Version ") + installedVersion() + pc, 14, Color.GRAY);
@@ -826,6 +827,42 @@ public final class MainActivity extends Activity {
                         + L.t("3. Na YouTube u videa zvolte Sdílet → Kopírovat odkaz a vložte ho na stránku.\n", "3. On YouTube, choose Share → Copy link for a video and paste it on the page.\n")
                         + L.t("4. Vyberte profil. Video se hned objeví na TV.", "4. Choose a profile. The video appears here right away."))
                 .setPositiveButton(L.t("Rozumím", "Got it"), null).show();
+    }
+
+    /** Parent area: whether this device works as the TV (hub, PC page, D-pad) or as a tablet. */
+    private void addDeviceMode(LinearLayout content) {
+        String mode = LanService.deviceMode(this);
+        String detected = LanService.detectedTelevision(this) ? L.t("TV", "TV") : L.t("tablet", "tablet");
+        String label = "tv".equals(mode) ? L.t("TV", "TV") : "tablet".equals(mode) ? L.t("Tablet", "Tablet")
+                : L.t("Automaticky (", "Automatic (") + detected + ")";
+        Button device = button(L.t("🖥  Zařízení: ", "🖥  Device: ") + label, NAVY);
+        device.setOnClickListener(v -> chooseDeviceMode());
+        LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(dp(360), dp(52));
+        size.gravity = Gravity.CENTER_HORIZONTAL;
+        size.setMargins(0, dp(14), 0, 0);
+        content.addView(device, size);
+    }
+
+    private void chooseDeviceMode() {
+        String[] modes = {"", "tv", "tablet"};
+        String current = LanService.deviceMode(this);
+        int checked = 0;
+        for (int i = 0; i < modes.length; i++) if (modes[i].equals(current)) checked = i;
+        new AlertDialog.Builder(this).setTitle(L.t("Toto zařízení je", "This device is"))
+                .setSingleChoiceItems(new String[]{L.t("Automaticky", "Automatic"),
+                        L.t("TV – centrum domácnosti, stránka pro PC", "TV – household hub, PC page"),
+                        L.t("Tablet nebo telefon – propojí se s TV", "Tablet or phone – links with the TV")}, checked, (dialog, which) -> {
+                    dialog.dismiss();
+                    if (modes[which].equals(current)) return;
+                    LanService.setDeviceMode(this, modes[which]);
+                    // A TV is the hub and never syncs with another TV.
+                    if (LanService.isTelevision(this) && LibrarySync.paired(this)) LibrarySync.unpair(this);
+                    // Restart the home-network service and the screen in the new role.
+                    stopService(new android.content.Intent(this, LanService.class));
+                    LanService.start(this);
+                    recreate();
+                })
+                .setNegativeButton(L.t("Zrušit", "Cancel"), null).show();
     }
 
     /** Tablet or phone: pairing with the TV, which then shares its profiles and videos with this device. */
