@@ -4,10 +4,10 @@ const vm = require('node:vm');
 const script = fs.readFileSync('app/src/main/assets/player.js', 'utf8');
 function setup(bridge) {
   let events, id = '', position = 0, duration = 600, paused = 0, now = 1000, fraction = 1, plays = 0, muted = false, state = -1;
-  const loads = [], timers = [], seeks = [];
+  const loads = [], timers = [], seeks = [], cued = [];
   const fake = {
     loadVideoById(args) { loads.push(args); id = args.videoId; position = args.startSeconds; },
-    stopVideo() { paused++; }, pauseVideo() { paused++; }, playVideo() { plays++; },
+    stopVideo() { paused++; }, cueVideoById(args) { cued.push(args); id = args.videoId; }, pauseVideo() { paused++; }, playVideo() { plays++; },
     mute() { muted = true; }, unMute() { muted = false; }, getVideoLoadedFraction() { return fraction; },
     getPlayerState() { return state; }, seekTo(seconds) { seeks.push(seconds); },
     getVideoData() { return {video_id: id}; },
@@ -21,7 +21,7 @@ function setup(bridge) {
   return {context, loads, ready: () => events.onReady(), playing: () => events.onStateChange({data: 1}),
     buffering: () => events.onStateChange({data: 3}), advance: ms => now += ms,
     ended: () => events.onStateChange({data: 0}), position: v => position = v, id: v => id = v,
-    paused: () => paused, plays: () => plays, muted: () => muted, fraction: v => fraction = v, state: v => state = v, seeks, error: code => events.onError({data: code}),
+    paused: () => paused, plays: () => plays, muted: () => muted, fraction: v => fraction = v, state: v => state = v, seeks, cued, error: code => events.onError({data: code}),
     tick: () => { const pending = timers.splice(0); pending.forEach(fn => fn()); return pending.length; }};
 }
 {
@@ -117,4 +117,24 @@ function setup(bridge) {
   t.error(150);
   assert.deepEqual(calls, [['ended', 7, 0], ['error', 7, 150]], 'the app hears end and errors of this session');
 }
-console.log('Player tests passed: resume, duplicate initialization, identity, delayed ready, pause, session isolation, completion, smooth start, remote control, app callbacks.');
+{
+  const t = setup();
+  t.context.selectVideo('16LuvR2CARA', 0, 1); t.ready(); t.playing();
+  t.position(120); t.context.playbackSnapshot(false);
+  const loads = t.loads.length;
+  t.id('anotherId01'); t.playing();
+  assert.equal(t.loads.length, loads + 1, 'a suggested video is replaced at once');
+  assert.equal(t.loads.at(-1).videoId, '16LuvR2CARA', 'back to the allowed video');
+  assert.equal(t.loads.at(-1).startSeconds, 120, 'where the child was');
+  for (let i = 0; i < 10; i++) { t.id('anotherId01'); t.playing(); }
+  assert.ok(t.loads.length <= loads + 5, 'endless switching stops instead of looping');
+}
+{
+  const t = setup();
+  t.context.selectVideo('16LuvR2CARA', 0, 1); t.ready(); t.playing(); t.ended();
+  const loads = t.loads.length;
+  t.id('anotherId01'); t.playing();
+  assert.equal(t.loads.length, loads, 'after the end a tapped suggestion does not play');
+  assert.equal(t.cued.at(-1).videoId, '16LuvR2CARA', 'the allowed video is shown again, paused');
+}
+console.log('Player tests passed: resume, duplicate initialization, identity, delayed ready, pause, session isolation, completion, smooth start, remote control, app callbacks, foreign videos blocked.');
