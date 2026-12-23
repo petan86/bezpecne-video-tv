@@ -139,14 +139,17 @@ public final class MainActivity extends Activity {
         handleShared(intent);
     }
 
-    /** Debug builds only: {@code adb shell am start ... --es preview limit} shows the limit screen. */
+    /** Debug builds only: {@code adb shell am start ... --es preview limit|tabs|queue} shows that screen. */
     private boolean handlePreview(android.content.Intent intent) {
-        if (!BuildConfig.DEBUG || intent == null || !"limit".equals(intent.getStringExtra("preview"))) return false;
+        String preview = intent == null ? null : intent.getStringExtra("preview");
+        if (!BuildConfig.DEBUG || preview == null) return false;
         intent.removeExtra("preview");
         List<VideoStore.Profile> profiles = store.profiles();
         if (profiles.isEmpty() || !store.hasPin()) return false;
         if (webView != null) closePlayer();
-        showLimitReached(profiles.get(0).id);
+        if ("tabs".equals(preview)) showTabs(profiles.get(0).id);
+        else if ("queue".equals(preview)) showQueue(null);
+        else showLimitReached(profiles.get(0).id);
         return true;
     }
 
@@ -717,40 +720,259 @@ public final class MainActivity extends Activity {
         return row;
     }
 
+    /** Big coloured tabs with a picture, so a child who cannot read finds "the red one with the car". */
     private View categoryRow() {
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        TextView all = categoryChip(L.t("Vše", "All"), activeChannelFilter == null, null);
-        row.addView(all);
-        for (VideoStore.Category category : store.categories(activeProfile)) {
+        List<VideoStore.Category> categories = store.categories(activeProfile);
+        FlowRow row = new FlowRow(this, dp(12));
+        if (categories.isEmpty()) return row;
+        row.addView(tabTile("🌈", L.t("Vše", "All"), Color.rgb(70, 74, 86), activeChannelFilter == null, v -> {
+            activeChannelFilter = null;
+            showLibrary();
+        }), tabSize());
+        for (VideoStore.Category category : categories) {
             String filter = "category:" + category.id;
-            row.addView(categoryChip(category.title, filter.equals(activeChannelFilter), filter));
+            row.addView(tabTile(category.emoji, category.title, category.color, filter.equals(activeChannelFilter), v -> {
+                activeChannelFilter = filter;
+                showLibrary();
+            }), tabSize());
         }
         return row;
     }
 
-    private TextView categoryChip(String label, boolean selected, String channelId) {
-        TextView chip = text(label, 16, selected ? Color.BLACK : Color.WHITE);
-        chip.setGravity(Gravity.CENTER);
-        chip.setFocusable(true);
-        chip.setClickable(true);
-        chip.setOnClickListener(v -> {
-            activeChannelFilter = channelId;
-            showLibrary();
-        });
-        chip.setOnFocusChangeListener((v, focused) -> {
-            v.setForeground(focused ? focusRing(10) : null);
+    private ViewGroup.MarginLayoutParams tabSize() {
+        ViewGroup.MarginLayoutParams size = new ViewGroup.MarginLayoutParams(dp(128), dp(100));
+        size.setMargins(0, 0, dp(12), 0);
+        return size;
+    }
+
+    /** One coloured tab: a large picture with the name under it; the open tab has a thick white frame. */
+    private LinearLayout tabTile(String emoji, String title, int color, boolean selected, View.OnClickListener listener) {
+        LinearLayout tile = new LinearLayout(this);
+        tile.setOrientation(LinearLayout.VERTICAL);
+        tile.setGravity(Gravity.CENTER);
+        tile.setPadding(dp(6), dp(4), dp(6), dp(4));
+        GradientDrawable background = new GradientDrawable();
+        background.setColor(color);
+        background.setCornerRadius(dp(16));
+        if (selected) background.setStroke(dp(5), Color.WHITE);
+        tile.setBackground(background);
+        tile.setAlpha(selected ? 1f : 0.85f);
+        TextView picture = text(emoji, 34, Color.WHITE);
+        picture.setGravity(Gravity.CENTER);
+        picture.setPadding(0, 0, 0, 0);
+        tile.addView(picture);
+        TextView name = text(title, 14, Color.WHITE);
+        name.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        name.setGravity(Gravity.CENTER);
+        name.setMaxLines(1);
+        name.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        name.setPadding(0, 0, 0, 0);
+        tile.addView(name, new LinearLayout.LayoutParams(-1, -2));
+        tile.setFocusable(true);
+        tile.setClickable(true);
+        tile.setContentDescription(title);
+        tile.setOnClickListener(listener);
+        tile.setOnFocusChangeListener((v, focused) -> {
+            v.setForeground(focused ? focusRing(16) : null);
             v.animate().scaleX(focused ? 1.08f : 1f).scaleY(focused ? 1.08f : 1f).setDuration(100).start();
         });
-        GradientDrawable background = new GradientDrawable();
-        background.setColor(selected ? Color.WHITE : Color.rgb(48, 50, 57));
-        background.setCornerRadius(dp(10));
-        chip.setBackground(background);
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-2, dp(42));
-        params.setMargins(0, 0, dp(12), 0);
-        chip.setPadding(dp(22), 0, dp(22), 0);
-        chip.setLayoutParams(params);
-        return chip;
+        return tile;
+    }
+
+    // ---- Parent area: coloured tabs and sorting videos into them ----
+
+    private void chooseProfileForTabs() {
+        List<VideoStore.Profile> profiles = store.profiles();
+        if (profiles.isEmpty()) {
+            Toast.makeText(this, L.t("Nejdřív vytvořte profil dítěte.", "Create a child profile first."), Toast.LENGTH_LONG).show();
+            return;
+        }
+        if (profiles.size() == 1) { showTabs(profiles.get(0).id); return; }
+        chooseProfile(L.t("Záložky kterého dítěte?", "Whose tabs?"), profile -> false, this::showTabs);
+    }
+
+    private void showTabs(String profile) {
+        adminSearch = false;
+        currentGallery = null;
+        VideoStore.Profile meta = store.profile(profile);
+        if (meta == null) { showParentArea(); return; }
+        LinearLayout content = page();
+        content.addView(header(L.t("Záložky – ", "Tabs – ") + meta.emoji + " " + meta.name, L.t("Zpět", "Back"),
+                v -> { parentTab = TAB_VIDEOS; showParentArea(); }));
+        LinearLayout column = new LinearLayout(this);
+        column.setOrientation(LinearLayout.VERTICAL);
+        column.addView(sectionTitle(L.t("ZÁLOŽKY  •  klepnutím upravíte", "TABS  •  tap to edit")));
+        FlowRow tabs = new FlowRow(this, dp(12));
+        List<VideoStore.Category> categories = store.categories(profile);
+        for (VideoStore.Category category : categories)
+            tabs.addView(tabTile(category.emoji, category.title, category.color, false, v -> editTab(profile, category)), tabSize());
+        LinearLayout add = tabTile("➕", L.t("Nová", "New"), NAVY, false, v -> editTab(profile, null));
+        tabs.addView(add, tabSize());
+        column.addView(tabs, new LinearLayout.LayoutParams(-1, -2));
+        column.addView(space(10));
+
+        List<VideoStore.Video> videos = store.videos(profile);
+        column.addView(sectionTitle(videos.isEmpty() ? L.t("VIDEA  •  zatím žádná", "VIDEOS  •  none yet")
+                : L.t("VIDEA  •  klepnutím přesunete do záložky", "VIDEOS  •  tap to move to a tab")));
+        for (VideoStore.Video video : videos) {
+            VideoStore.Category in = null;
+            for (VideoStore.Category category : categories) if (category.id.equals(video.categoryId)) in = category;
+            LinearLayout row = new LinearLayout(this);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(dp(12), dp(10), dp(14), dp(10));
+            row.setFocusable(true);
+            row.setClickable(true);
+            row.setBackground(rowBackground());
+            ImageView thumb = new ImageView(this);
+            thumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            thumb.setBackground(rounded(Color.BLACK, 8));
+            thumb.setClipToOutline(true);
+            ThumbnailLoader.load(thumb, video.id);
+            LinearLayout.LayoutParams thumbSize = new LinearLayout.LayoutParams(dp(112), dp(63));
+            thumbSize.setMargins(0, 0, dp(14), 0);
+            row.addView(thumb, thumbSize);
+            TextView name = text(video.title, 16, Color.WHITE);
+            name.setMaxLines(2);
+            name.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            row.addView(name, new LinearLayout.LayoutParams(0, -2, 1));
+            TextView badge = text(in == null ? L.t("bez záložky", "no tab") : in.emoji + " " + in.title, 14, Color.WHITE);
+            badge.setGravity(Gravity.CENTER);
+            badge.setMaxLines(1);
+            badge.setPadding(dp(12), dp(4), dp(12), dp(4));
+            badge.setBackground(rounded(in == null ? Color.rgb(70, 74, 86) : in.color, 12));
+            LinearLayout.LayoutParams badgeSize = new LinearLayout.LayoutParams(-2, -2);
+            badgeSize.setMargins(dp(12), 0, 0, 0);
+            row.addView(badge, badgeSize);
+            row.setOnClickListener(v -> moveToTab(profile, video));
+            addRow(column, row);
+        }
+        int width = Math.min(dp(900), getResources().getDisplayMetrics().widthPixels - dp(40));
+        LinearLayout.LayoutParams columnSize = new LinearLayout.LayoutParams(width, -2);
+        columnSize.gravity = Gravity.CENTER_HORIZONTAL;
+        content.addView(column, columnSize);
+        render(scroll(content));
+        (categories.isEmpty() ? add : tabs.getChildAt(0)).requestFocus();
+    }
+
+    /** Picks a tab for one video (or for several, from the queue), then runs {@code done}. */
+    private void chooseTab(String profile, String title, java.util.function.Consumer<String> chosen) {
+        List<VideoStore.Category> categories = store.categories(profile);
+        String[] labels = new String[categories.size() + 1];
+        labels[0] = "⬜   " + L.t("Bez záložky", "No tab");
+        for (int i = 0; i < categories.size(); i++) labels[i + 1] = categories.get(i).emoji + "   " + categories.get(i).title;
+        android.widget.ArrayAdapter<String> adapter = new android.widget.ArrayAdapter<String>(this, android.R.layout.simple_list_item_1, labels) {
+            @Override public View getView(int position, View convertView, ViewGroup parent) {
+                TextView view = (TextView) super.getView(position, convertView, parent);
+                view.setTextSize(19);
+                view.setTextColor(Color.WHITE);
+                view.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+                GradientDrawable background = rounded(position == 0 ? Color.rgb(70, 74, 86) : categories.get(position - 1).color, 12);
+                view.setBackground(new android.graphics.drawable.InsetDrawable(background, dp(4)));
+                view.setPadding(dp(20), dp(14), dp(20), dp(14));
+                return view;
+            }
+        };
+        new AlertDialog.Builder(this).setTitle(title)
+                .setAdapter(adapter, (dialog, which) -> chosen.accept(which == 0 ? "" : categories.get(which - 1).id))
+                .setNegativeButton(L.t("Zrušit", "Cancel"), null).show();
+    }
+
+    private void moveToTab(String profile, VideoStore.Video video) {
+        if (store.categories(profile).isEmpty()) {
+            Toast.makeText(this, L.t("Nejdřív vytvořte záložku (➕ Nová).", "Create a tab first (➕ New)."), Toast.LENGTH_LONG).show();
+            return;
+        }
+        chooseTab(profile, L.t("Do které záložky?", "Which tab?"), categoryId -> {
+            store.moveVideo(profile, video.id, categoryId);
+            showTabs(profile);
+        });
+    }
+
+    /** New tab or changes to one: name, picture and colour, chosen by tapping. */
+    private void editTab(String profile, VideoStore.Category existing) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20), dp(6), dp(20), dp(6));
+        EditText name = input(L.t("Název (např. Auta)", "Name (e.g. Cars)"));
+        name.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(30)});
+        if (existing != null) name.setText(existing.title);
+        box.addView(name, wide());
+        String[] emoji = {existing == null ? VideoStore.TAB_EMOJI[1] : existing.emoji};
+        int[] color = {existing == null ? VideoStore.TAB_COLORS[store.categories(profile).size() % VideoStore.TAB_COLORS.length] : existing.color};
+        TextView preview = text("", 40, Color.WHITE);
+        preview.setGravity(Gravity.CENTER);
+        List<TextView> pictures = new ArrayList<>();
+        List<View> swatches = new ArrayList<>();
+        Runnable redraw = () -> {
+            preview.setText(emoji[0]);
+            preview.setBackground(rounded(color[0], 16));
+            for (TextView picture : pictures) {
+                boolean on = picture.getText().toString().equals(emoji[0]);
+                GradientDrawable shape = rounded(on ? color[0] : Color.rgb(235, 235, 240), 10);
+                picture.setBackground(shape);
+            }
+            for (int i = 0; i < swatches.size(); i++) {
+                GradientDrawable dot = new GradientDrawable();
+                dot.setShape(GradientDrawable.OVAL);
+                dot.setColor(VideoStore.TAB_COLORS[i]);
+                if (VideoStore.TAB_COLORS[i] == color[0]) dot.setStroke(dp(4), Color.rgb(20, 33, 61));
+                swatches.get(i).setBackground(dot);
+            }
+        };
+        LinearLayout.LayoutParams previewSize = new LinearLayout.LayoutParams(dp(96), dp(80));
+        previewSize.gravity = Gravity.CENTER_HORIZONTAL;
+        previewSize.setMargins(0, dp(6), 0, dp(6));
+        box.addView(preview, previewSize);
+        box.addView(text(L.t("Barva", "Colour"), 14, Color.DKGRAY));
+        FlowRow colors = new FlowRow(this, dp(8));
+        for (int value : VideoStore.TAB_COLORS) {
+            View swatch = new View(this);
+            swatch.setFocusable(true);
+            swatch.setClickable(true);
+            swatch.setOnClickListener(v -> { color[0] = value; redraw.run(); });
+            swatch.setOnFocusChangeListener((v, focused) -> v.animate().scaleX(focused ? 1.2f : 1f).scaleY(focused ? 1.2f : 1f).setDuration(100).start());
+            ViewGroup.MarginLayoutParams size = new ViewGroup.MarginLayoutParams(dp(40), dp(40));
+            size.setMargins(0, 0, dp(10), 0);
+            colors.addView(swatch, size);
+            swatches.add(swatch);
+        }
+        box.addView(colors, new LinearLayout.LayoutParams(-1, -2));
+        box.addView(text(L.t("Obrázek", "Picture"), 14, Color.DKGRAY));
+        FlowRow grid = new FlowRow(this, dp(6));
+        for (String value : VideoStore.TAB_EMOJI) {
+            TextView picture = text(value, 26, Color.BLACK);
+            picture.setGravity(Gravity.CENTER);
+            picture.setPadding(0, 0, 0, 0);
+            picture.setFocusable(true);
+            picture.setClickable(true);
+            picture.setOnClickListener(v -> { emoji[0] = value; redraw.run(); });
+            picture.setOnFocusChangeListener((v, focused) -> v.animate().scaleX(focused ? 1.2f : 1f).scaleY(focused ? 1.2f : 1f).setDuration(100).start());
+            ViewGroup.MarginLayoutParams size = new ViewGroup.MarginLayoutParams(dp(48), dp(48));
+            size.setMargins(0, 0, dp(6), 0);
+            grid.addView(picture, size);
+            pictures.add(picture);
+        }
+        box.addView(grid, new LinearLayout.LayoutParams(-1, -2));
+        redraw.run();
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(box);
+        AlertDialog.Builder builder = new AlertDialog.Builder(this)
+                .setTitle(existing == null ? L.t("Nová záložka", "New tab") : L.t("Upravit záložku", "Edit tab"))
+                .setView(scroll)
+                .setPositiveButton(L.t("Uložit", "Save"), (dialog, which) -> {
+                    String title = name.getText().toString().trim();
+                    if (title.isEmpty()) title = L.t("Záložka", "Tab");
+                    if (existing == null) store.addCategory(profile, title, emoji[0], color[0]);
+                    else store.editCategory(profile, existing.id, title, emoji[0], color[0]);
+                    showTabs(profile);
+                })
+                .setNegativeButton(L.t("Zrušit", "Cancel"), null);
+        if (existing != null) builder.setNeutralButton(L.t("Smazat", "Delete"), (dialog, which) ->
+                new AlertDialog.Builder(this).setTitle(L.t("Smazat záložku „", "Delete tab “") + existing.title + L.t("“?", "”?"))
+                        .setMessage(L.t("Videa zůstanou povolená, jen budou bez záložky.", "The videos stay allowed, just without a tab."))
+                        .setPositiveButton(L.t("Smazat", "Delete"), (d, w) -> { store.removeCategory(profile, existing.id); showTabs(profile); })
+                        .setNegativeButton(L.t("Zrušit", "Cancel"), null).show());
+        builder.show();
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -1214,6 +1436,9 @@ public final class MainActivity extends Activity {
                 L.t("Vložte odkaz z YouTube. Když je odkaz ve schránce, vyplní se sám.",
                         "Paste a YouTube link. A link on the clipboard is filled in for you."), v -> askVideoLink());
         addRow(column, add);
+        addRow(column, settingRow(L.t("🎨   Barevné záložky", "🎨   Coloured tabs"),
+                L.t("Roztřiďte videa do barevných záložek s obrázkem – dítě je pozná i bez čtení.",
+                        "Sort videos into coloured tabs with a picture – children find them without reading."), v -> chooseProfileForTabs()));
         addRow(column, settingRow(L.t("👤   Nový profil", "👤   New profile"),
                 L.t("Každé dítě může mít vlastní profil s vlastními videi a limitem.",
                         "Each child can have a profile with its own videos and limit."), v -> askNewProfile()));
@@ -1268,13 +1493,20 @@ public final class MainActivity extends Activity {
                 return;
             }
             chooseProfile(L.t("Komu dát ", "Give ") + selected.size() + L.t(" videí?", " videos to?"), profile -> false, profile -> {
-                int added = 0;
-                for (VideoStore.Video video : queue)
-                    if (selected.contains(video.id) && store.addVideo(profile, video.id, video.title)) added++;
-                store.removeQueued(new ArrayList<>(selected));
-                VideoStore.Profile meta = store.profile(profile);
-                Toast.makeText(this, "✓ " + added + L.t(" videí přidáno: ", " videos added: ") + (meta == null ? "" : meta.name), Toast.LENGTH_LONG).show();
-                showQueue(java.util.Collections.emptySet());
+                java.util.function.Consumer<String> giveTo = categoryId -> {
+                    int added = 0;
+                    for (VideoStore.Video video : queue)
+                        if (selected.contains(video.id) && store.addVideo(profile, video.id, video.title)) {
+                            added++;
+                            if (!categoryId.isEmpty()) store.moveVideo(profile, video.id, categoryId);
+                        }
+                    store.removeQueued(new ArrayList<>(selected));
+                    VideoStore.Profile meta = store.profile(profile);
+                    Toast.makeText(this, "✓ " + added + L.t(" videí přidáno: ", " videos added: ") + (meta == null ? "" : meta.name), Toast.LENGTH_LONG).show();
+                    showQueue(java.util.Collections.emptySet());
+                };
+                if (store.categories(profile).isEmpty()) giveTo.accept("");
+                else chooseTab(profile, L.t("Do které záložky?", "Which tab?"), giveTo);
             });
         });
         delete.setOnClickListener(v -> {

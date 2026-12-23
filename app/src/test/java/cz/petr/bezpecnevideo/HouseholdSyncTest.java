@@ -153,6 +153,22 @@ public class HouseholdSyncTest {
         assertEquals(category, videos.get(0).categoryId);
     }
 
+    @Test public void colouredTabsTravelWithTheirPicture() throws Exception {
+        VideoStore tv = new VideoStore(memoryPrefs()), tablet = new VideoStore(memoryPrefs());
+        String kids = pairedProfile(tv, tablet);
+        String tab = tablet.addCategory(kids, "Auta", "🚗", VideoStore.TAB_COLORS[4]);
+        sync(tablet, tv);
+        VideoStore.Category onTv = tv.categories(kids).get(0);
+        assertEquals("🚗", onTv.emoji);
+        assertEquals(VideoStore.TAB_COLORS[4], onTv.color);
+        tv.editCategory(kids, tab, "Autíčka", "🚜", VideoStore.TAB_COLORS[0]);
+        tablet.editCategory(kids, tab, "Auta", "🦕", VideoStore.TAB_COLORS[3]);
+        sync(tablet, tv);
+        assertEquals("the tablet's later change wins", "🦕", tv.categories(kids).get(0).emoji);
+        assertEquals(VideoStore.TAB_COLORS[3], tablet.categories(kids).get(0).color);
+        assertFalse("unknown pictures are refused", "💣".equals(tv.categories(kids).get(0).emoji));
+    }
+
     @Test public void dailyLimitsAreSharedWithTheTv() throws Exception {
         VideoStore tv = new VideoStore(memoryPrefs()), tablet = new VideoStore(memoryPrefs());
         String anicka = tablet.addProfile("Anička", "🦄");

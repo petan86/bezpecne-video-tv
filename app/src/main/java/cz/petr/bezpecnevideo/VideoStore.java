@@ -210,20 +210,63 @@ final class VideoStore {
             JSONArray values = new JSONArray(prefs.getString("categories_" + profile, "[]"));
             for (int i = 0; i < values.length(); i++) {
                 JSONObject item = values.getJSONObject(i);
-                result.add(new Category(item.getString("id"), item.getString("title")));
+                String id = item.getString("id");
+                int color = item.has("color") ? item.optInt("color") : TAB_COLORS[Math.floorMod(id.hashCode(), TAB_COLORS.length)];
+                result.add(new Category(id, item.getString("title"), validColor(color), validTabEmoji(item.optString("emoji", "⭐"))));
             }
         } catch (JSONException ignored) { }
         return result;
     }
 
+    /** Colours a child can tell apart without reading; white text stays readable on each. */
+    static final int[] TAB_COLORS = {0xFFE53935, 0xFFFB8C00, 0xFFF9A825, 0xFF43A047, 0xFF1E88E5, 0xFF8E24AA, 0xFFD81B60, 0xFF6D4C41};
+    /** Pictures for tabs, for children who cannot read yet. */
+    static final String[] TAB_EMOJI = {"⭐", "🚗", "🦕", "🐶", "🐱", "🎵", "🧸", "🚀", "🏰", "⚽", "🌈", "🐟", "🦄", "🎨", "🚜", "📚", "🌙", "🍎"};
+
+    private static int validColor(int color) {
+        for (int allowed : TAB_COLORS) if (allowed == color) return color;
+        return TAB_COLORS[0];
+    }
+
+    private static String validTabEmoji(String emoji) {
+        for (String allowed : TAB_EMOJI) if (allowed.equals(emoji)) return emoji;
+        return TAB_EMOJI[0];
+    }
+
     synchronized String addCategory(String profile, String title) {
+        List<Category> current = categories(profile);
+        return addCategory(profile, title, TAB_EMOJI[0], TAB_COLORS[current.size() % TAB_COLORS.length]);
+    }
+
+    synchronized String addCategory(String profile, String title, String emoji, int color) {
         if (!validProfile(profile) || title == null || title.trim().isEmpty() || title.trim().length() > 60) return null;
         List<Category> current = categories(profile);
         String id = java.util.UUID.randomUUID().toString();
-        current.add(new Category(id, title.trim()));
+        current.add(new Category(id, title.trim(), validColor(color), validTabEmoji(emoji)));
         saveCategories(profile, current);
-        journal("addCategory", "profile", profile, "id", id, "title", title.trim());
+        try {
+            journal(op("addCategory").put("profile", profile).put("id", id).put("title", title.trim())
+                    .put("emoji", validTabEmoji(emoji)).put("color", validColor(color)));
+        } catch (JSONException ignored) { }
         return id;
+    }
+
+    /** Renames a tab or changes its picture or colour. */
+    synchronized boolean editCategory(String profile, String id, String title, String emoji, int color) {
+        if (!validProfile(profile) || title == null || title.trim().isEmpty() || title.trim().length() > 60) return false;
+        List<Category> current = categories(profile), changed = new ArrayList<>();
+        boolean found = false;
+        for (Category category : current) {
+            if (category.id.equals(id)) { changed.add(new Category(id, title.trim(), validColor(color), validTabEmoji(emoji))); found = true; }
+            else changed.add(category);
+        }
+        if (!found) return false;
+        saveCategories(profile, changed);
+        try {
+            journal(op("editCategory").put("profile", profile).put("id", id).put("title", title.trim())
+                    .put("emoji", validTabEmoji(emoji)).put("color", validColor(color)));
+        } catch (JSONException ignored) { }
+        return true;
     }
 
     synchronized boolean moveVideo(String profile, String videoId, String categoryId) {
@@ -356,7 +399,8 @@ final class VideoStore {
     private void saveCategories(String profile, List<Category> categories) {
         JSONArray values = new JSONArray();
         for (Category category : categories) {
-            try { values.put(new JSONObject().put("id", category.id).put("title", category.title)); }
+            try { values.put(new JSONObject().put("id", category.id).put("title", category.title)
+                    .put("color", category.color).put("emoji", category.emoji)); }
             catch (JSONException ignored) { }
         }
         prefs.edit().putString("categories_" + profile, values.toString()).apply();
@@ -410,7 +454,8 @@ final class VideoStore {
                     if (profile.custom) ops.put(op("addProfile").put("id", profile.id).put("name", profile.name)
                             .put("emoji", profile.emoji).put("color", profile.color));
                     for (Category category : categories(profile.id))
-                        ops.put(op("addCategory").put("profile", profile.id).put("id", category.id).put("title", category.title));
+                        ops.put(op("addCategory").put("profile", profile.id).put("id", category.id).put("title", category.title)
+                                .put("emoji", category.emoji).put("color", category.color));
                     for (Video video : videos(profile.id)) {
                         ops.put(op("addVideo").put("profile", profile.id).put("id", video.id).put("title", video.title));
                         if (!video.categoryId.isEmpty())
@@ -566,11 +611,14 @@ final class VideoStore {
                 if (!validProfile(profile) || !id.matches("[0-9a-fA-F-]{36}") || title.trim().isEmpty()) return false;
                 List<Category> current = categories(profile);
                 for (Category category : current) if (category.id.equals(id)) return true;
-                current.add(new Category(id, limit(title.trim(), 60)));
+                current.add(new Category(id, limit(title.trim(), 60), validColor(change.optInt("color", TAB_COLORS[current.size() % TAB_COLORS.length])),
+                        validTabEmoji(change.optString("emoji", TAB_EMOJI[0]))));
                 saveCategories(profile, current);
                 return true;
             }
             case "moveVideo": return moveVideo(profile, id, change.optString("category"));
+            case "editCategory":
+                return editCategory(profile, id, limit(title, 60), change.optString("emoji", TAB_EMOJI[0]), change.optInt("color", TAB_COLORS[0]));
             case "setLimit": {
                 int minutes;
                 try { minutes = Integer.parseInt(change.optString("minutes")); } catch (NumberFormatException invalid) { return false; }
@@ -665,8 +713,9 @@ final class VideoStore {
     }
 
     static final class Category {
-        final String id, title;
-        Category(String id, String title) { this.id = id; this.title = title; }
+        final String id, title, emoji;
+        final int color;
+        Category(String id, String title, int color, String emoji) { this.id = id; this.title = title; this.color = color; this.emoji = emoji; }
     }
 
     static final class Channel {
