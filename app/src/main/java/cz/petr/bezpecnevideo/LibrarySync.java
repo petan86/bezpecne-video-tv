@@ -126,10 +126,15 @@ final class LibrarySync {
         return response;
     }
 
-    /** The TV may have a new IP address after a router restart: look for it, at most every 10 minutes. */
+    /**
+     * The TV may have a new IP address after a router restart: look for it as soon as it stops
+     * answering, then at most once a minute while it stays unreachable.
+     */
+    private static final long REDISCOVERY_INTERVAL_MS = 60_000;
+
     private static void rediscover(Context context, String oldOrigin) {
         long now = System.currentTimeMillis();
-        if (now - lastRediscovery < 600_000) return;
+        if (lastRediscovery != 0 && now - lastRediscovery < REDISCOVERY_INTERVAL_MS) return;
         lastRediscovery = now;
         main.post(() -> new TvFinder(context).find(found -> {
             if (found.size() != 1 || found.get(0).origin.equals(oldOrigin)) return;

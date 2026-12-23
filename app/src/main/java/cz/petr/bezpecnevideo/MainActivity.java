@@ -102,11 +102,15 @@ public final class MainActivity extends Activity {
     private boolean onProfilePicker;
     private final AppUpdater updater = new AppUpdater(this);
     private android.net.nsd.NsdManager.RegistrationListener announcement;
-    /** While the app is open on a paired tablet, fetch the TV's changes every 2 minutes. */
+    /**
+     * While the app is open on a paired tablet, fetch the TV's changes every 15 seconds: one small
+     * request on the home network, and the screen is redrawn only when something actually changed.
+     */
+    private static final long SYNC_INTERVAL_MS = 15_000;
     private final Runnable periodicSync = new Runnable() {
         @Override public void run() {
             LibrarySync.request(MainActivity.this);
-            playbackHandler.postDelayed(this, 120_000);
+            playbackHandler.postDelayed(this, SYNC_INTERVAL_MS);
         }
     };
 
@@ -743,13 +747,15 @@ public final class MainActivity extends Activity {
     private void closePlayer() {
         if (nativePlayer != null) {
             playbackHandler.removeCallbacks(progressPoll);
+            String last = requestedVideo;
             nativePlayer.release(); nativePlayer = null; requestedVideo = null;
             if (retainedLibrary != null) {
-                View library = retainedLibrary; retainedLibrary = null; render(library); refreshHistory(); return;
+                View library = retainedLibrary; retainedLibrary = null; returnToLibrary(library, last); return;
             }
         } else if (webView == retainedPlayer && retainedPlayer != null) {
             playbackHandler.removeCallbacks(progressPoll);
             captureProgress(true);
+            String last = requestedVideo;
             requestedVideo = null;
             retainedPlayer.onPause();
             if (retainedPlayer.getParent() instanceof ViewGroup)
@@ -758,7 +764,7 @@ public final class MainActivity extends Activity {
             if (retainedLibrary != null) {
                 View library = retainedLibrary;
                 retainedLibrary = null;
-                render(library);
+                returnToLibrary(library, last);
                 return;
             }
         } else if (webView != null) { webView.stopLoading(); webView.destroy(); webView = null; }
@@ -825,11 +831,49 @@ public final class MainActivity extends Activity {
      * never interrupt a video or a parent's work.
      */
     private void libraryChangedFromTv() {
-        if (isDestroyed() || nativePlayer != null || webView != null || adminSearch) return;
+        if (isDestroyed()) return;
+        // A video is playing: redraw the gallery once the player closes, never interrupt the video.
+        if (nativePlayer != null || webView != null) { libraryDirty = true; return; }
+        if (adminSearch) return;
         if (onProfilePicker) showProfilePicker();
         else if (activeProfile != null && currentGallery != null && root.getChildAt(0) == currentGallery) {
-            if (store.validProfile(activeProfile)) showLibrary(); else showProfilePicker();
+            if (!store.validProfile(activeProfile)) { showProfilePicker(); return; }
+            if (!isFilterValid()) activeChannelFilter = null;
+            showLibrary();
         }
+    }
+
+    /** The library changed while a video was playing: the retained gallery is out of date. */
+    private boolean libraryDirty;
+
+    /** The open tab (category or channel) still exists after a change from elsewhere. */
+    private boolean isFilterValid() {
+        String filter = activeChannelFilter;
+        if (filter == null || OTHER_FILTER.equals(filter)) return true;
+        if (filter.startsWith("category:")) {
+            for (VideoStore.Category category : store.categories(activeProfile))
+                if (filter.equals("category:" + category.id)) return true;
+            return false;
+        }
+        if (builtIn(activeProfile, filter)) return true;
+        for (VideoStore.Channel channel : store.channels(activeProfile)) if (channel.id.equals(filter)) return true;
+        return false;
+    }
+
+    /** A change made on the TV from the PC page or a tablet: show it at once on the TV's screen. */
+    private void tvLibraryChanged() { runOnUiThread(this::libraryChangedFromTv); }
+
+    /** Back from the player: the retained gallery, or a fresh one when the library changed meanwhile. */
+    private void returnToLibrary(View library, String lastVideo) {
+        if (libraryDirty && activeProfile != null && store.validProfile(activeProfile) && library instanceof VideoGallery) {
+            libraryDirty = false;
+            if (!isFilterValid()) activeChannelFilter = null;
+            showLibrary();
+            if (lastVideo != null && currentGallery != null) currentGallery.focusVideo(lastVideo);
+            return;
+        }
+        render(library);
+        refreshHistory();
     }
 
     /** Správce on a tablet: pair with the TV, or show the pairing and offer to sync now or disconnect. */
@@ -909,7 +953,7 @@ public final class MainActivity extends Activity {
                             // A paired tablet is not a TV: stop offering it to other devices.
                             if (announcement != null) { TvFinder.withdraw(this, announcement); announcement = null; }
                             playbackHandler.removeCallbacks(periodicSync);
-                            playbackHandler.postDelayed(periodicSync, 120_000);
+                            playbackHandler.postDelayed(periodicSync, SYNC_INTERVAL_MS);
                             showParentArea();
                         }
                     });
@@ -1085,7 +1129,9 @@ public final class MainActivity extends Activity {
         if (phoneServer != null && phoneServer.isOpen()) return phoneServer;
         phoneServer = new PhoneVideoServer(address, readAsset("phone.html"), readAsset("phone.js"),
                 YouTubePreview::lookup, (profile, id, title) -> {
-                    return store.addVideo(profile, id, title);
+                    boolean added = store.addVideo(profile, id, title);
+                    if (added) tvLibraryChanged();
+                    return added;
                 },
                 new PhoneVideoServer.Administration() {
                     @Override public JSONObject list() { return remoteParentList(); }
@@ -1096,6 +1142,7 @@ public final class MainActivity extends Activity {
                             if (builtIn(profile, id)) store.removeBuiltIn(profile, id);
                             store.removeChannel(profile, id);
                         }
+                        tvLibraryChanged();
                         return true;
                     }
                     @Override public boolean blockVideo(String profile, String videoId, String title) {
@@ -1114,10 +1161,7 @@ public final class MainActivity extends Activity {
                         if (title == null || !store.addChannel(target, channelId, title)) return false;
                         if (builtIn(profile, channelId)) store.removeBuiltIn(profile, channelId);
                         store.removeChannel(profile, channelId);
-                        runOnUiThread(() -> {
-                            if (profile.equals(activeProfile) && channelId.equals(activeChannelFilter)) activeChannelFilter = null;
-                            if (profile.equals(activeProfile) || target.equals(activeProfile)) libraryChangedFromTv();
-                        });
+                        tvLibraryChanged();
                         return true;
                     }
                     @Override public JSONObject channelVideos(String profile, String channelId, String pageToken) throws Exception {
@@ -1134,13 +1178,19 @@ public final class MainActivity extends Activity {
                         return new JSONObject().put("videos", videos).put("next", page.next);
                     }
                     @Override public String createCategory(String profile, String title) {
-                        return store.addCategory(profile, title);
+                        String id = store.addCategory(profile, title);
+                        if (id != null) tvLibraryChanged();
+                        return id;
                     }
                     @Override public boolean moveVideo(String profile, String videoId, String categoryId) {
-                        return store.moveVideo(profile, videoId, categoryId);
+                        boolean moved = store.moveVideo(profile, videoId, categoryId);
+                        if (moved) tvLibraryChanged();
+                        return moved;
                     }
                     @Override public boolean removeCategory(String profile, String categoryId) {
-                        return store.removeCategory(profile, categoryId);
+                        boolean removed = store.removeCategory(profile, categoryId);
+                        if (removed) tvLibraryChanged();
+                        return removed;
                     }
                     @Override public boolean removeProfile(String profile) {
                         if (!store.removeProfile(profile)) return false;
@@ -1156,7 +1206,9 @@ public final class MainActivity extends Activity {
                     }
                 }, -1, 32795, true)
                 .channels(ChannelIdentity::resolve, (profile, id, title) -> {
-                    return store.addChannel(profile, id, title);
+                    boolean added = store.addChannel(profile, id, title);
+                    if (added) tvLibraryChanged();
+                    return added;
                 })
                 .profiles(store::validProfile)
                 .sync(new PhoneVideoServer.Sync() {
@@ -1173,11 +1225,11 @@ public final class MainActivity extends Activity {
                         Set<String> profilesAfter = new HashSet<>();
                         for (VideoStore.Profile profile : store.profiles()) profilesAfter.add(profile.id);
                         for (String removed : profilesBefore) if (!profilesAfter.contains(removed)) history.clear(removed);
-                        if (!profilesBefore.equals(profilesAfter)) runOnUiThread(() -> {
+                        runOnUiThread(() -> {
                             if (activeProfile != null && !store.validProfile(activeProfile)) {
                                 if (nativePlayer != null || webView != null) closePlayer();
                                 showProfilePicker();
-                            } else if (onProfilePicker) showProfilePicker();
+                            } else libraryChangedFromTv(); // a tablet's change appears on the TV at once
                         });
                     }
                 });
