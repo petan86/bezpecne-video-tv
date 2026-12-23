@@ -265,6 +265,7 @@ public final class MainActivity extends Activity {
             loadChannelFeed(KIDIBLI_CHANNEL, "Kidibli", 0, content, grid, loading, displayed);
         }
         for (VideoStore.Channel channel : store.channels(activeProfile)) {
+            if (builtIn(activeProfile, channel.id)) continue; // already loaded above as a built-in channel
             if (isChannelVisible(channel.id)) {
                 channelCount++;
                 loadChannelFeed(channel.id, channel.title, 0, content, grid, loading, displayed);
@@ -413,7 +414,8 @@ public final class MainActivity extends Activity {
             if (builtIn(activeProfile, chip[0]))
                 row.addView(categoryChip(chip[1], chip[0].equals(activeChannelFilter), chip[0]));
         for (VideoStore.Channel channel : store.channels(activeProfile))
-            row.addView(categoryChip(channel.title, channel.id.equals(activeChannelFilter), channel.id));
+            if (!builtIn(activeProfile, channel.id)) // the same channel added by hand: one tab is enough
+                row.addView(categoryChip(channel.title, channel.id.equals(activeChannelFilter), channel.id));
         return row;
     }
 
@@ -1219,7 +1221,8 @@ public final class MainActivity extends Activity {
                 for (String[] builtIn : builtInChannels(profile))
                     if (!store.isBuiltInRemoved(profile, builtIn[0])) channels.put(new JSONObject().put("id", builtIn[0]).put("title", builtIn[1]).put("builtin", true));
                 for (VideoStore.Channel channel : store.channels(profile))
-                    channels.put(new JSONObject().put("id", channel.id).put("title", channel.title));
+                    if (!builtIn(profile, channel.id)) // listed once, as the built-in channel
+                        channels.put(new JSONObject().put("id", channel.id).put("title", channel.title));
                 result.put(profile, new JSONObject().put("videos", videos).put("channels", channels).put("categories", categories)
                         .put("blocked", blocked));
             }
