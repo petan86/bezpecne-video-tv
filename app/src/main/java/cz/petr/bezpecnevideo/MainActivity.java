@@ -148,6 +148,13 @@ public final class MainActivity extends Activity {
         if (profiles.isEmpty() || !store.hasPin()) return false;
         if (webView != null) closePlayer();
         if ("tabs".equals(preview)) showTabs(profiles.get(0).id);
+        else if ("warning".equals(preview)) {
+            List<VideoStore.Video> videos = store.videos(profiles.get(0).id);
+            if (videos.isEmpty()) return false;
+            activeProfile = profiles.get(0).id;
+            play(videos.get(0));
+            playbackHandler.postDelayed(() -> showTimeWarning(5 * 60), 3000);
+        }
         else if ("queue".equals(preview)) showQueue(null);
         else showLimitReached(profiles.get(0).id);
         return true;
@@ -1026,8 +1033,9 @@ public final class MainActivity extends Activity {
         webView = retainedPlayer;
         if (webView.getParent() instanceof ViewGroup) ((ViewGroup) webView.getParent()).removeView(webView);
         webView.onResume(); syncPlayer();
-        LinearLayout shell = new LinearLayout(this); shell.setOrientation(LinearLayout.VERTICAL);
-        shell.setBackgroundColor(Color.BLACK); shell.addView(webView, new LinearLayout.LayoutParams(-1, 0, 1));
+        // A layer over the video for the "time is almost up" notice.
+        FrameLayout shell = new FrameLayout(this);
+        shell.setBackgroundColor(Color.BLACK); shell.addView(webView, new FrameLayout.LayoutParams(-1, -1));
         // Keep the TV awake while a video is shown (screensaver would stop it after ~5 min).
         shell.setKeepScreenOn(true);
         playerShell = shell;
@@ -1186,13 +1194,57 @@ public final class MainActivity extends Activity {
                 if (captured.lastPosition >= 0) screenTime.addWatched(captured.profile, position - captured.lastPosition);
                 captured.lastPosition = position;
                 if (pause && captured.profile.equals(activeProfile)) refreshHistory();
-                if (!pause && remaining(captured.profile) <= 0 && root.getChildAt(0) == playerShell) {
+                long left = remaining(captured.profile);
+                if (!pause && !captured.warned && left > 0 && left <= TIME_WARNING_SECONDS && root.getChildAt(0) == playerShell) {
+                    captured.warned = true; // once per video: the next video reminds again with the new time
+                    showTimeWarning(left);
+                }
+                if (!pause && left <= 0 && root.getChildAt(0) == playerShell) {
                     // Today's time is up: stop the video and say goodbye for today.
                     closePlayer();
                     showLimitReached(captured.profile);
                 }
             } catch (Exception ignored) { }
         });
+    }
+
+    /** The notice appears when this much of today's time is left. */
+    private static final long TIME_WARNING_SECONDS = 5 * 60;
+
+    /** "⏳ 5 minutes left" over the video for a few seconds; it never stops or covers the controls. */
+    private void showTimeWarning(long secondsLeft) {
+        if (!(playerShell instanceof FrameLayout)) return;
+        FrameLayout shell = (FrameLayout) playerShell;
+        int minutes = (int) Math.max(1, (secondsLeft + 59) / 60);
+        String text = L.t("Zbývá " + minutes + (minutes == 1 ? " minuta" : minutes <= 4 ? " minuty" : " minut"),
+                minutes + (minutes == 1 ? " minute left" : " minutes left"));
+        LinearLayout banner = new LinearLayout(this);
+        banner.setGravity(Gravity.CENTER_VERTICAL);
+        banner.setPadding(dp(18), dp(10), dp(24), dp(10));
+        GradientDrawable background = rounded(Color.argb(235, 20, 33, 61), 18);
+        background.setStroke(dp(3), ORANGE);
+        banner.setBackground(background);
+        TextView glass = text("⏳", 34, Color.WHITE);
+        glass.setPadding(0, 0, dp(12), 0);
+        banner.addView(glass);
+        LinearLayout words = new LinearLayout(this);
+        words.setOrientation(LinearLayout.VERTICAL);
+        TextView heading = title(text, 22);
+        heading.setPadding(0, 0, 0, 0);
+        words.addView(heading);
+        TextView note = text(L.t("Pak je pro dnešek konec.", "Then that's all for today."), 15, Color.LTGRAY);
+        note.setPadding(0, 0, 0, 0);
+        words.addView(note);
+        banner.addView(words);
+        banner.setFocusable(false);
+        FrameLayout.LayoutParams at = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        at.topMargin = dp(24);
+        shell.addView(banner, at);
+        banner.setAlpha(0f);
+        banner.setTranslationY(-dp(30));
+        banner.animate().alpha(1f).translationY(0).setDuration(350).start();
+        playbackHandler.postDelayed(() -> banner.animate().alpha(0f).translationY(-dp(30)).setDuration(400)
+                .withEndAction(() -> { if (banner.getParent() == shell) shell.removeView(banner); }).start(), 8000);
     }
 
     private void closePlayer() {
@@ -1304,6 +1356,8 @@ public final class MainActivity extends Activity {
         final double start;
         /** Last player position seen, to count only real watching towards the daily limit. */
         double lastPosition = -1;
+        /** The "only a few minutes left" notice was shown for this video. */
+        boolean warned;
         PlaybackSession(long generation, String profile, VideoStore.Video video, double start) {
             this.generation = generation; this.profile = profile; this.video = video; this.start = start;
         }
