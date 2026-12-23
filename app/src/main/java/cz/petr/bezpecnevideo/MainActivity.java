@@ -11,6 +11,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.text.InputType;
 import android.view.Gravity;
+import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.webkit.CookieManager;
@@ -134,7 +135,19 @@ public final class MainActivity extends Activity {
     @Override protected void onNewIntent(android.content.Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
+        if (handlePreview(intent)) return;
         handleShared(intent);
+    }
+
+    /** Debug builds only: {@code adb shell am start ... --es preview limit} shows the limit screen. */
+    private boolean handlePreview(android.content.Intent intent) {
+        if (!BuildConfig.DEBUG || intent == null || !"limit".equals(intent.getStringExtra("preview"))) return false;
+        intent.removeExtra("preview");
+        List<VideoStore.Profile> profiles = store.profiles();
+        if (profiles.isEmpty() || !store.hasPin()) return false;
+        if (webView != null) closePlayer();
+        showLimitReached(profiles.get(0).id);
+        return true;
     }
 
     /** Tablet a telefon: YouTube → Sdílet → Bezpečné video. Rodič odemkne PINem a vybere profil. */
@@ -400,31 +413,111 @@ public final class MainActivity extends Activity {
 
     /** První spuštění: rodič nastaví PIN a pak založí první profil. */
     private void askFirstPin() {
-        EditText first = input(L.t("PIN (4–8 číslic)", "PIN (4–8 digits)"));
-        first.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD);
-        new AlertDialog.Builder(this).setTitle(L.t("Vítejte! Nastavte rodičovský PIN", "Welcome! Set a parent PIN"))
-                .setMessage(L.t("PIN chrání Správce: přidávání videí, profily a časové limity. Děti ho nemají znát.", "The PIN protects the Parent area: adding videos, profiles and time limits. Children should not know it."))
-                .setView(first).setCancelable(false)
-                .setPositiveButton(L.t("Další", "Next"), (dialog, which) -> {
-                    String value = first.getText().toString();
-                    if (!value.matches("[0-9]{4,8}")) {
-                        Toast.makeText(this, L.t("PIN musí mít 4 až 8 číslic.", "The PIN must have 4 to 8 digits."), Toast.LENGTH_LONG).show();
-                        askFirstPin();
-                        return;
-                    }
-                    EditText again = input(L.t("Zopakujte PIN", "Repeat the PIN"));
-                    again.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD);
-                    new AlertDialog.Builder(this).setTitle(L.t("Potvrdit PIN", "Confirm PIN")).setView(again).setCancelable(false)
-                            .setPositiveButton(L.t("Uložit", "Save"), (d, w) -> {
-                                if (!value.equals(again.getText().toString())) {
-                                    Toast.makeText(this, L.t("PINy se neshodují, zkuste to znovu.", "The PINs do not match, try again."), Toast.LENGTH_LONG).show();
-                                    askFirstPin();
-                                    return;
-                                }
-                                store.setPin(value);
-                                if (store.profiles().isEmpty()) askNewProfile(); else showProfilePicker();
-                            }).show();
-                }).show();
+        pinPad(L.t("Vítejte! Nastavte rodičovský PIN", "Welcome! Set a parent PIN"),
+                L.t("4 až 8 číslic. PIN chrání Správce: přidávání videí, profily a časové limity. Děti ho nemají znát.",
+                        "4 to 8 digits. The PIN protects the Parent area: adding videos, profiles and time limits. Children should not know it."),
+                false, value -> {
+                    pinPad(L.t("Potvrďte PIN", "Confirm the PIN"), L.t("Zadejte stejný PIN ještě jednou.", "Enter the same PIN once more."), false, again -> {
+                        if (!value.equals(again)) {
+                            Toast.makeText(this, L.t("PINy se neshodují, zkuste to znovu.", "The PINs do not match, try again."), Toast.LENGTH_LONG).show();
+                            askFirstPin();
+                            return null;
+                        }
+                        store.setPin(value);
+                        if (store.profiles().isEmpty()) askNewProfile(); else showProfilePicker();
+                        return null;
+                    });
+                    return null;
+                });
+    }
+
+    /**
+     * PIN entry with its own number pad in the window (no system keyboard): dots, digits, delete, OK.
+     * Works with touch, the TV remote's D-pad and number keys. {@code entered} returns an error to show
+     * in the window (it then stays open and clears), or null to close it.
+     */
+    private void pinPad(String title, String message, boolean cancelable, java.util.function.Function<String, String> entered) {
+        StringBuilder pin = new StringBuilder();
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setGravity(Gravity.CENTER_HORIZONTAL);
+        box.setPadding(dp(20), dp(4), dp(20), dp(8));
+        if (message != null) {
+            TextView note = text(message, 15, Color.DKGRAY);
+            note.setGravity(Gravity.CENTER);
+            box.addView(note, wide());
+        }
+        TextView dots = text("", 30, NAVY);
+        dots.setGravity(Gravity.CENTER);
+        dots.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        box.addView(dots, wide());
+        TextView error = text(" ", 15, Color.rgb(200, 40, 40));
+        error.setGravity(Gravity.CENTER);
+        box.addView(error, wide());
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle(title).setView(box).setCancelable(cancelable)
+                .setNegativeButton(cancelable ? L.t("Zrušit", "Cancel") : null, null).create();
+        Button ok = button("✓", NAVY);
+        Runnable redraw = () -> {
+            StringBuilder shown = new StringBuilder();
+            for (int i = 0; i < Math.max(4, pin.length()); i++) shown.append(i < pin.length() ? "●" : "○").append(' ');
+            dots.setText(shown.toString().trim());
+            ok.setEnabled(pin.length() >= 4);
+            ok.setAlpha(pin.length() >= 4 ? 1f : 0.4f);
+        };
+        java.util.function.IntConsumer digit = d -> {
+            if (pin.length() >= 8) return;
+            pin.append(d);
+            error.setText(" ");
+            redraw.run();
+        };
+        Runnable delete = () -> { if (pin.length() > 0) pin.setLength(pin.length() - 1); redraw.run(); };
+        Runnable submit = () -> {
+            if (pin.length() < 4) { error.setText(L.t("PIN má 4 až 8 číslic.", "The PIN has 4 to 8 digits.")); return; }
+            String value = pin.toString();
+            pin.setLength(0);
+            redraw.run();
+            String problem = entered.apply(value);
+            if (problem == null) dialog.dismiss(); else error.setText(problem);
+        };
+        ok.setOnClickListener(v -> submit.run());
+        String[] keys = {"1", "2", "3", "4", "5", "6", "7", "8", "9", "⌫", "0", "✓"};
+        LinearLayout row = null;
+        Button five = null;
+        for (int i = 0; i < keys.length; i++) {
+            if (i % 3 == 0) {
+                row = new LinearLayout(this);
+                row.setGravity(Gravity.CENTER);
+                box.addView(row, new LinearLayout.LayoutParams(-2, -2));
+            }
+            String key = keys[i];
+            Button b = key.equals("✓") ? ok : button(key, NAVY);
+            b.setTextSize(26);
+            b.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+            if (key.equals("⌫")) {
+                b.setContentDescription(L.t("Smazat", "Delete"));
+                b.setOnClickListener(v -> delete.run());
+                b.setOnLongClickListener(v -> { pin.setLength(0); redraw.run(); return true; });
+            } else if (!key.equals("✓")) {
+                int d = Integer.parseInt(key);
+                b.setOnClickListener(v -> digit.accept(d));
+            } else b.setContentDescription(L.t("Potvrdit", "Confirm"));
+            if (key.equals("5")) five = b;
+            LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(dp(88), dp(62));
+            size.setMargins(dp(6), dp(6), dp(6), dp(6));
+            row.addView(b, size);
+        }
+        // Keyboards and TV remotes with number keys.
+        dialog.setOnKeyListener((d, keyCode, event) -> {
+            if (event.getAction() != KeyEvent.ACTION_DOWN) return false;
+            if (keyCode >= KeyEvent.KEYCODE_0 && keyCode <= KeyEvent.KEYCODE_9) { digit.accept(keyCode - KeyEvent.KEYCODE_0); return true; }
+            if (keyCode >= KeyEvent.KEYCODE_NUMPAD_0 && keyCode <= KeyEvent.KEYCODE_NUMPAD_9) { digit.accept(keyCode - KeyEvent.KEYCODE_NUMPAD_0); return true; }
+            if (keyCode == KeyEvent.KEYCODE_DEL) { delete.run(); return true; }
+            if (keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER) { submit.run(); return true; }
+            return false;
+        });
+        redraw.run();
+        dialog.show();
+        if (five != null) five.requestFocus();
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -1428,8 +1521,7 @@ public final class MainActivity extends Activity {
         VideoStore.Profile meta = store.profile(profile);
         LinearLayout screen = page();
         screen.setGravity(Gravity.CENTER);
-        TextView moon = text("🌙", 64, Color.WHITE);
-        moon.setGravity(Gravity.CENTER);
+        View picture = hourglassPicture();
         TextView heading = title(L.t("Pro dnešek je to všechno", "That's all for today"), 30);
         heading.setGravity(Gravity.CENTER);
         TextView message = text((meta == null ? "" : meta.name + ", ") + L.t("dnešní čas na videa vypršel. Zítra zase!", "today's video time is up. See you tomorrow!"), 20, Color.LTGRAY);
@@ -1438,7 +1530,10 @@ public final class MainActivity extends Activity {
         back.setOnClickListener(v -> showProfilePicker());
         Button more = button(L.t("Rodič: přidat čas", "Parent: add time"), Color.rgb(70, 74, 86));
         more.setOnClickListener(v -> requestPin(() -> allowMoreTime(profile)));
-        screen.addView(moon, wide());
+        LinearLayout.LayoutParams pictureSize = new LinearLayout.LayoutParams(dp(200), dp(220));
+        pictureSize.gravity = Gravity.CENTER_HORIZONTAL;
+        pictureSize.setMargins(0, 0, 0, dp(20));
+        screen.addView(picture, pictureSize);
         screen.addView(heading, wide());
         screen.addView(message, wide());
         LinearLayout.LayoutParams backSize = new LinearLayout.LayoutParams(dp(360), dp(78));
@@ -1447,6 +1542,74 @@ public final class MainActivity extends Activity {
         screen.addView(more, new LinearLayout.LayoutParams(dp(360), dp(56)));
         render(screen);
         back.requestFocus();
+    }
+
+    /** An hourglass whose sand has all run down: today's time is used up. */
+    private View hourglassPicture() {
+        View view = new View(this) {
+            private final android.graphics.Paint paint = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+            private final android.graphics.Path glass = new android.graphics.Path(), sand = new android.graphics.Path(),
+                    stream = new android.graphics.Path();
+
+            @Override protected void onDraw(android.graphics.Canvas canvas) {
+                float w = getWidth(), h = getHeight(), cx = w / 2, u = h / 200f; // u: one unit of a 200-high drawing
+                float top = 14 * u, bottom = h - 14 * u, cap = 12 * u, half = 50 * u, neck = 6 * u, cy = h / 2;
+                float glassTop = top + cap, glassBottom = bottom - cap;
+                // glass outline: two bulbs joined at a narrow neck
+                glass.reset();
+                glass.moveTo(cx - half, glassTop);
+                glass.cubicTo(cx - half, cy - 40 * u, cx - neck, cy - 18 * u, cx - neck, cy);
+                glass.cubicTo(cx - neck, cy + 18 * u, cx - half, cy + 40 * u, cx - half, glassBottom);
+                glass.lineTo(cx + half, glassBottom);
+                glass.cubicTo(cx + half, cy + 40 * u, cx + neck, cy + 18 * u, cx + neck, cy);
+                glass.cubicTo(cx + neck, cy - 18 * u, cx + half, cy - 40 * u, cx + half, glassTop);
+                glass.close();
+                paint.setStyle(android.graphics.Paint.Style.FILL);
+                paint.setColor(Color.argb(45, 255, 255, 255));
+                canvas.drawPath(glass, paint);
+                // all the sand lies at the bottom: a mound inside the lower bulb
+                canvas.save();
+                canvas.clipPath(glass);
+                sand.reset();
+                sand.moveTo(cx - half - 4 * u, glassBottom + 2 * u);
+                sand.lineTo(cx - half - 4 * u, glassBottom - 30 * u);
+                sand.quadTo(cx - 20 * u, glassBottom - 34 * u, cx, glassBottom - 56 * u);
+                sand.quadTo(cx + 20 * u, glassBottom - 34 * u, cx + half + 4 * u, glassBottom - 30 * u);
+                sand.lineTo(cx + half + 4 * u, glassBottom + 2 * u);
+                sand.close();
+                paint.setShader(new android.graphics.LinearGradient(0, glassBottom - 56 * u, 0, glassBottom,
+                        Color.rgb(255, 214, 120), Color.rgb(232, 160, 50), android.graphics.Shader.TileMode.CLAMP));
+                canvas.drawPath(sand, paint);
+                paint.setShader(null);
+                // the very last grains
+                paint.setColor(Color.rgb(255, 214, 120));
+                canvas.drawCircle(cx, cy + 14 * u, 1.6f * u, paint);
+                canvas.drawCircle(cx, cy + 24 * u, 1.6f * u, paint);
+                canvas.restore();
+                // glass rim and a shine
+                paint.setStyle(android.graphics.Paint.Style.STROKE);
+                paint.setStrokeWidth(3 * u);
+                paint.setColor(Color.argb(200, 255, 255, 255));
+                canvas.drawPath(glass, paint);
+                stream.reset();
+                stream.moveTo(cx - half + 12 * u, glassTop + 10 * u);
+                stream.quadTo(cx - half + 12 * u, cy - 30 * u, cx - 16 * u, cy - 12 * u);
+                paint.setColor(Color.argb(120, 255, 255, 255));
+                canvas.drawPath(stream, paint);
+                // wooden posts and caps
+                paint.setStyle(android.graphics.Paint.Style.FILL);
+                paint.setColor(Color.rgb(120, 72, 36));
+                float postX = half + 10 * u;
+                canvas.drawRoundRect(cx - postX - 4 * u, top, cx - postX + 4 * u, bottom, 3 * u, 3 * u, paint);
+                canvas.drawRoundRect(cx + postX - 4 * u, top, cx + postX + 4 * u, bottom, 3 * u, 3 * u, paint);
+                paint.setColor(Color.rgb(160, 100, 50));
+                float capHalf = postX + 12 * u;
+                canvas.drawRoundRect(cx - capHalf, top, cx + capHalf, top + cap, 6 * u, 6 * u, paint);
+                canvas.drawRoundRect(cx - capHalf, bottom - cap, cx + capHalf, bottom, 6 * u, 6 * u, paint);
+            }
+        };
+        view.setContentDescription(L.t("Obrázek: přesýpací hodiny, písek už je celý dole", "Picture: an hourglass with all the sand at the bottom"));
+        return view;
     }
 
     private void allowMoreTime(String profile) {
@@ -1494,27 +1657,18 @@ public final class MainActivity extends Activity {
 
     /** New parent PIN, typed twice. The parent area is already unlocked by the current PIN. */
     private void changePin() {
-        EditText first = input(L.t("Nový PIN (4–8 číslic)", "New PIN (4–8 digits)"));
-        first.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD);
-        new AlertDialog.Builder(this).setTitle(L.t("Změnit rodičovský PIN", "Change parent PIN")).setView(first)
-                .setPositiveButton(L.t("Další", "Next"), (dialog, which) -> {
-                    String value = first.getText().toString();
-                    if (!value.matches("[0-9]{4,8}")) {
-                        Toast.makeText(this, L.t("PIN musí mít 4 až 8 číslic.", "The PIN must have 4 to 8 digits."), Toast.LENGTH_LONG).show();
-                        return;
-                    }
-                    EditText again = input(L.t("Zopakujte nový PIN", "Repeat the new PIN"));
-                    again.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD);
-                    new AlertDialog.Builder(this).setTitle(L.t("Potvrdit nový PIN", "Confirm new PIN")).setView(again)
-                            .setPositiveButton(L.t("Uložit", "Save"), (d, w) -> {
-                                if (!value.equals(again.getText().toString())) {
-                                    Toast.makeText(this, L.t("PINy se neshodují, PIN zůstal beze změny.", "The PINs do not match, the PIN was not changed."), Toast.LENGTH_LONG).show();
-                                    return;
-                                }
-                                store.setPin(value);
-                                Toast.makeText(this, L.t("PIN byl změněn.", "The PIN has been changed."), Toast.LENGTH_LONG).show();
-                            }).setNegativeButton(L.t("Zrušit", "Cancel"), null).show();
-                }).setNegativeButton(L.t("Zrušit", "Cancel"), null).show();
+        pinPad(L.t("Nový rodičovský PIN", "New parent PIN"), L.t("4 až 8 číslic.", "4 to 8 digits."), true, value -> {
+            pinPad(L.t("Potvrďte nový PIN", "Confirm the new PIN"), L.t("Zadejte stejný PIN ještě jednou.", "Enter the same PIN once more."), true, again -> {
+                if (!value.equals(again)) {
+                    Toast.makeText(this, L.t("PINy se neshodují, PIN zůstal beze změny.", "The PINs do not match, the PIN was not changed."), Toast.LENGTH_LONG).show();
+                    return null;
+                }
+                store.setPin(value);
+                Toast.makeText(this, L.t("PIN byl změněn.", "The PIN has been changed."), Toast.LENGTH_LONG).show();
+                return null;
+            });
+            return null;
+        });
     }
 
     private Button bigButton(String label, int color) {
@@ -1607,13 +1761,11 @@ public final class MainActivity extends Activity {
 
     private void requestPin(Runnable success) {
         if (!store.hasPin()) { askFirstPin(); return; }
-        EditText pin = input("PIN");
-        pin.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD);
-        new AlertDialog.Builder(this).setTitle(L.t("Rodičovský PIN", "Parent PIN")).setView(pin)
-                .setPositiveButton(L.t("Odemknout", "Unlock"), (dialog, which) -> {
-                    if (store.checkPin(pin.getText().toString())) success.run();
-                    else Toast.makeText(this, L.t("Nesprávný PIN", "Wrong PIN"), Toast.LENGTH_LONG).show();
-                }).setNegativeButton(L.t("Zrušit", "Cancel"), null).show();
+        pinPad(L.t("Rodičovský PIN", "Parent PIN"), null, true, value -> {
+            if (!store.checkPin(value)) return L.t("Nesprávný PIN, zkuste to znovu.", "Wrong PIN, try again.");
+            success.run();
+            return null;
+        });
     }
 
     @Override public void onBackPressed() {
