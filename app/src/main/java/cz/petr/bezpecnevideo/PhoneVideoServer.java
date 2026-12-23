@@ -23,7 +23,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 
-/** Ephemeral LAN-only parent session. No account, PIN or API key is exposed to the browser. */
+/** Ephemeral LAN-only parent session. No account or PIN is exposed to the browser. */
 final class PhoneVideoServer implements AutoCloseable {
     interface Lookup { JSONObject find(String id) throws Exception; }
     interface Save { boolean add(String profile, String id, String title); }
@@ -256,7 +256,7 @@ final class PhoneVideoServer implements AutoCloseable {
                     if (id == null && channels != null && ChannelIdentity.channelUrl(link) != null) {
                         VideoStore.Channel channel;
                         try { channel = channels.find(link); }
-                        catch (Exception failed) { respond(client, 400, "application/json", error(L.t("Kanál se nepodařilo načíst. Odkaz youtube.com/channel/UC… funguje vždy; odkaz s @jménem potřebuje v TV nastavený YouTube API klíč.", "The channel could not be loaded. A youtube.com/channel/UC… link always works; an @name link needs a YouTube API key set in the app."))); return; }
+                        catch (Exception failed) { respond(client, 400, "application/json", error(L.t("Kanál se nepodařilo načíst. Zkuste odkaz ve tvaru youtube.com/channel/UC…, nebo přidejte konkrétní video.", "The channel could not be loaded. Try a youtube.com/channel/UC… link, or add a single video."))); return; }
                         JSONObject result = new JSONObject().put("type", "channel").put("id", channel.id)
                                 .put("title", channel.title == null ? "" : channel.title);
                         if (channel.title == null || channel.title.isEmpty())
@@ -382,8 +382,8 @@ final class PhoneVideoServer implements AutoCloseable {
             VideoStore.Channel channel;
             try { channel = channels.find(link); }
             catch (Exception failed) {
-                respond(client, 400, "text/plain", "Kanál se nepodařilo načíst. Sdílejte raději konkrétní video, "
-                        + "odkaz s @jménem potřebuje v TV nastavený YouTube API klíč."); return;
+                respond(client, 400, "text/plain", L.t("Kanál se nepodařilo načíst. Sdílejte raději konkrétní video.",
+                        "The channel could not be loaded. Share a single video instead.")); return;
             }
             String title = !typedTitle.isEmpty() ? typedTitle
                     : channel.title == null || channel.title.isEmpty() ? "Povolený kanál" : channel.title;
