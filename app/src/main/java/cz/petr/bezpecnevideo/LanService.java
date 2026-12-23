@@ -94,6 +94,7 @@ public final class LanService extends Service {
 
     @Override public void onCreate() {
         super.onCreate();
+        L.load(this);
         store = VideoStore.get(this);
         history = new WatchHistory(this);
     }

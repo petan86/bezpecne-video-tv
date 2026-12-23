@@ -106,6 +106,7 @@ public final class MainActivity extends Activity {
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        L.load(this); // before the first text
         television = LanService.isTelevision(this);
         store = VideoStore.get(this);
         history = new WatchHistory(this);
@@ -128,8 +129,13 @@ public final class MainActivity extends Activity {
         LibrarySync.setListener(this::refreshAfterChange);
         LanService.start(this);
         // Veřejná verze nemá výchozí PIN: rodič si ho nastaví hned při prvním spuštění.
-        if (!store.hasPin()) showGuide(0, true);
-        else handleShared(getIntent());
+        if (!store.hasPin()) { if (L.picked(this)) showGuide(0, true); else showLanguagePicker(true); }
+        else if (reopenParentTab >= 0) {
+            // Language changed in the Parent area: come back to it, already unlocked.
+            parentTab = reopenParentTab;
+            reopenParentTab = -1;
+            showParentArea();
+        } else handleShared(getIntent());
     }
 
     @Override protected void onNewIntent(android.content.Intent intent) {
@@ -209,6 +215,61 @@ public final class MainActivity extends Activity {
                 if (ok && done != null) done.run();
             });
         }));
+    }
+
+    // ---- Language: chosen on the first start, changed later in Parent area → Linking ----
+
+    /** Big two-button choice, readable in both languages; the first start continues with the guide. */
+    /** Set just before recreate() for a language change, so the new activity reopens the Parent area. */
+    private static int reopenParentTab = -1;
+
+    private void showLanguagePicker(boolean firstRun) {
+        adminSearch = false;
+        currentGallery = null;
+        LinearLayout screen = page();
+        screen.setGravity(Gravity.CENTER);
+        ImageView icon = new ImageView(this);
+        icon.setImageResource(cz.petr.bezpecnevideo.R.drawable.app_icon);
+        LinearLayout.LayoutParams iconSize = new LinearLayout.LayoutParams(dp(140), dp(140));
+        iconSize.gravity = Gravity.CENTER_HORIZONTAL;
+        screen.addView(icon, iconSize);
+        screen.addView(space(20));
+        TextView heading = title("Vyberte jazyk  •  Choose a language", 26);
+        heading.setGravity(Gravity.CENTER);
+        screen.addView(heading, wide());
+        screen.addView(space(20));
+        FlowRow choices = new FlowRow(this, dp(16)).centered();
+        Button czech = bigButton("🇨🇿   Čeština", NAVY);
+        Button english = bigButton("🇬🇧   English", NAVY);
+        czech.setOnClickListener(v -> chooseLanguage(L.CZECH, firstRun));
+        english.setOnClickListener(v -> chooseLanguage(L.ENGLISH, firstRun));
+        for (Button choice : new Button[]{czech, english}) {
+            ViewGroup.MarginLayoutParams size = new ViewGroup.MarginLayoutParams(dp(260), dp(84));
+            size.setMargins(dp(10), 0, dp(10), 0);
+            choices.addView(choice, size);
+        }
+        screen.addView(choices, new LinearLayout.LayoutParams(-1, -2));
+        TextView note = text(firstRun ? "Jazyk můžete později změnit ve Správci.  •  You can change it later in the Parent area."
+                : L.t("Platí pro tuto aplikaci v tomto zařízení.", "Applies to the app on this device."), 15, Color.LTGRAY);
+        note.setGravity(Gravity.CENTER);
+        screen.addView(space(16));
+        screen.addView(note, wide());
+        render(scroll(screen));
+        (L.czech() ? czech : english).requestFocus();
+    }
+
+    private void chooseLanguage(String language, boolean firstRun) {
+        L.set(this, language);
+        if (firstRun) { showGuide(0, true); return; }
+        reopenParentTab = TAB_LINK;
+        recreate(); // every screen and dialog in the new language; the Parent area stays open
+    }
+
+    private String languageLabel() {
+        String choice = L.choice(this);
+        if (L.CZECH.equals(choice)) return "Čeština";
+        if (L.ENGLISH.equals(choice)) return "English";
+        return L.t("Podle zařízení (", "Device language (") + (L.czech() ? "čeština" : "English") + ")";
     }
 
     // ---- Picture guide: shown once after installation, and again from Parent area → Help ----
@@ -1653,6 +1714,15 @@ public final class MainActivity extends Activity {
         addRow(column, card);
         column.addView(sectionTitle(L.t("TOTO ZAŘÍZENÍ", "THIS DEVICE")));
         addDeviceMode(column);
+        addRow(column, settingRow("🌐   " + L.t("Jazyk: ", "Language: ") + languageLabel(),
+                L.t("Čeština nebo angličtina. Stránka pro počítač se řídí jazykem prohlížeče.",
+                    "Czech or English. The computer page follows the browser's language."),
+                v -> new AlertDialog.Builder(this).setTitle(L.t("Jazyk aplikace", "App language"))
+                        .setItems(new String[]{"🇨🇿   Čeština", "🇬🇧   English", L.t("📱   Podle jazyka zařízení", "📱   Device language")}, (dialog, which) -> {
+                            String[] values = {L.CZECH, L.ENGLISH, L.AUTOMATIC};
+                            if (values[which].equals(L.choice(this)) && L.picked(this)) return;
+                            chooseLanguage(values[which], false);
+                        }).setNegativeButton(L.t("Zrušit", "Cancel"), null).show()));
         TextView info = text(L.t("Verze ", "Version ") + installedVersion(), 14, Color.GRAY);
         info.setGravity(Gravity.CENTER);
         column.addView(info, wide());
