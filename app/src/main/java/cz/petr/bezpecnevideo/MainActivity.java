@@ -640,6 +640,22 @@ public final class MainActivity extends Activity {
         retainedPlayer = configuredWebView();
         retainedPlayer.setWebViewClient(new WebViewClient() {
             @Override public void onPageFinished(WebView view, String url) { syncPlayer(); }
+            // The player page never leaves: a tap on the YouTube logo, a title or a suggestion
+            // must not open youtube.com (search, recommendations) inside the app.
+            @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest request) {
+                return request.isForMainFrame() || !allowedPlayerFrame(request.getUrl());
+            }
+            @Override public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
+                if (url != null && !url.startsWith(PLAYER_ORIGIN) && !url.startsWith("about:") && !url.startsWith("data:")) {
+                    // Safety net: something navigated the page anyway. Stop it and close the player.
+                    view.stopLoading();
+                    retainedPlayer = null;
+                    view.post(() -> {
+                        if (webView == view) closePlayer();
+                        view.destroy();
+                    });
+                }
+            }
         });
         String html = "<!doctype html><html><head><meta name='referrer' content='strict-origin-when-cross-origin'>"
                 + "<meta name='viewport' content='width=device-width,initial-scale=1'>"
@@ -650,7 +666,20 @@ public final class MainActivity extends Activity {
                 + "color:#fff;font:28px sans-serif;pointer-events:none}</style>"
                 + "</head><body><div id='player'></div><div id='wait'>Načítám video…</div><script>" + playerScript()
                 + "</script><script src='https://www.youtube.com/iframe_api'></script></body></html>";
-        retainedPlayer.loadDataWithBaseURL("https://cz.petr.bezpecnevideo.app/", html, "text/html", "UTF-8", null);
+        retainedPlayer.loadDataWithBaseURL(PLAYER_ORIGIN, html, "text/html", "UTF-8", null);
+    }
+
+    private static final String PLAYER_ORIGIN = "https://cz.petr.bezpecnevideo.app/";
+
+    /** Frames inside the player page: only the embedded YouTube player itself (and its helpers). */
+    private static boolean allowedPlayerFrame(android.net.Uri url) {
+        String host = url.getHost() == null ? "" : url.getHost().toLowerCase(java.util.Locale.ROOT);
+        String path = url.getPath() == null ? "" : url.getPath();
+        if (host.equals("www.youtube-nocookie.com") || host.equals("youtube-nocookie.com")) return path.startsWith("/embed/");
+        if (host.equals("www.youtube.com") || host.equals("youtube.com")) return path.startsWith("/embed/");
+        // Ads and consent helpers the embed loads in its own frames; never a page with videos.
+        return host.endsWith(".doubleclick.net") || host.endsWith(".googlesyndication.com") || host.equals("accounts.google.com")
+                || host.endsWith(".google.com") && path.startsWith("/recaptcha");
     }
 
     private void showIframeFallback(PlaybackSession captured, boolean nativeFailed) {
@@ -1449,8 +1478,11 @@ public final class MainActivity extends Activity {
         // stutters on TV hardware. The window is hardware accelerated already.
         CookieManager.getInstance().setAcceptThirdPartyCookies(view, true);
         view.setWebViewClient(new WebViewClient() {
-            @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest request) { return false; }
+            // Never follow a link away from the page the app loaded.
+            @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest request) { return true; }
         });
+        view.getSettings().setSupportMultipleWindows(false); // target=_blank links go through the check above
+        view.getSettings().setJavaScriptCanOpenWindowsAutomatically(false);
         view.setWebChromeClient(new WebChromeClient() {
             @Override public void onShowCustomView(View view, CustomViewCallback callback) {
                 customView = view; customViewCallback = callback;

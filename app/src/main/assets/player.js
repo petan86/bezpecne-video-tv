@@ -1,6 +1,9 @@
 var player, ready = false, wanted = null, startAt = 0, session = 0;
 var loadedSession = -1, played = false, finished = false, suspended = false;
 var bufferingSince = 0, recoveryCount = 0;
+// Only the allowed video may play: a tap on a suggestion, card or end screen inside the YouTube
+// player switches it to another video, which is sent straight back to the allowed one.
+var lastGoodPosition = 0, foreignBlocks = 0, MAX_FOREIGN_BLOCKS = 5;
 // Smooth start: the first frames of a freshly loaded video are held (muted, paused) until a few
 // seconds are buffered ahead, so playback does not stutter while the stream warms up.
 var PRIME_AHEAD_SECONDS = 5, PRIME_MAX_WAIT_MS = 4000, PRIME_POLL_MS = 250;
@@ -27,6 +30,8 @@ function loadWanted() {
     finished = false;
     bufferingSince = 0;
     recoveryCount = 0;
+    lastGoodPosition = startAt;
+    foreignBlocks = 0;
     startLoad(startAt);
 }
 
@@ -74,6 +79,7 @@ function playbackSnapshot(pause) {
     if (played && data && data.video_id === wanted && !data.isLive) {
         var position = player.getCurrentTime(), duration = player.getDuration();
         if (isFinite(position) && isFinite(duration) && duration > 0) {
+            lastGoodPosition = position;
             result = {id: wanted, session: session, position: position, duration: duration, ended: finished};
         }
     }
@@ -98,6 +104,15 @@ function recoverStalledPlayback(now) {
 function resumeTracking() { suspended = false; }
 
 // Remote control: the app forwards D-pad keys here, the YouTube player itself is never covered.
+/** Another video got into the player: go back to the allowed one (or stop it after the end). */
+function blockForeignVideo() {
+    foreignBlocks++;
+    finishPriming(false);
+    if (foreignBlocks > MAX_FOREIGN_BLOCKS) { player.stopVideo(); return; }
+    if (finished) { player.cueVideoById({videoId: wanted, startSeconds: 0}); return; }
+    startLoad(lastGoodPosition);
+}
+
 function togglePlayback() {
     if (!ready) return;
     if (priming) { finishPriming(true); return; }
@@ -123,6 +138,11 @@ function onYouTubeIframeAPIReady() {
             onStateChange: function(event) {
                 if (event.data === 1 && suspended) { player.pauseVideo(); return; }
                 var data = player.getVideoData();
+                if (data && wanted && data.video_id && data.video_id !== wanted && !suspended
+                        && (event.data === 1 || event.data === 3 || event.data === -1)) {
+                    blockForeignVideo();
+                    return;
+                }
                 if (!data || data.video_id !== wanted) return;
                 if (event.data === 1) { played = true; finished = false; }
                 if (event.data === 1) bufferingSince = 0;

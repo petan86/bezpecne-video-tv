@@ -4,10 +4,10 @@ const vm = require('node:vm');
 const script = fs.readFileSync('app/src/main/assets/player.js', 'utf8');
 function setup() {
   let events, id = '', position = 0, duration = 600, paused = 0, now = 1000, fraction = 1, plays = 0, muted = false;
-  const loads = [], timers = [];
+  const loads = [], timers = [], cued = [];
   const fake = {
     loadVideoById(args) { loads.push(args); id = args.videoId; position = args.startSeconds; },
-    stopVideo() { paused++; }, pauseVideo() { paused++; }, playVideo() { plays++; },
+    stopVideo() { paused++; }, cueVideoById(args) { cued.push(args); id = args.videoId; }, pauseVideo() { paused++; }, playVideo() { plays++; },
     mute() { muted = true; }, unMute() { muted = false; }, getVideoLoadedFraction() { return fraction; },
     getVideoData() { return {video_id: id}; },
     getCurrentTime() { return position; }, getDuration() { return duration; }
@@ -18,7 +18,7 @@ function setup() {
   return {context, loads, ready: () => events.onReady(), playing: () => events.onStateChange({data: 1}),
     buffering: () => events.onStateChange({data: 3}), advance: ms => now += ms,
     ended: () => events.onStateChange({data: 0}), position: v => position = v, id: v => id = v,
-    paused: () => paused, plays: () => plays, muted: () => muted, fraction: v => fraction = v,
+    paused: () => paused, plays: () => plays, muted: () => muted, fraction: v => fraction = v, cued,
     tick: () => { const pending = timers.splice(0); pending.forEach(fn => fn()); return pending.length; }};
 }
 {
@@ -97,4 +97,23 @@ function setup() {
   assert.equal(t.plays(), 1, 'OK skips the wait');
   assert.equal(t.tick(), 1); assert.equal(t.plays(), 1, 'pending check does not play twice');
 }
-console.log('Player tests passed: resume, duplicate initialization, identity, delayed ready, pause, session isolation, completion, smooth start.');
+{
+  const t = setup();
+  t.context.selectVideo('16LuvR2CARA', 0, 1); t.ready(); t.playing();
+  t.position(120); t.context.playbackSnapshot(false);
+  const loads = t.loads.length;
+  t.id('anotherId01'); t.playing();
+  assert.equal(t.loads.at(-1).videoId, '16LuvR2CARA', 'a suggested video is replaced by the allowed one');
+  assert.equal(t.loads.at(-1).startSeconds, 120, 'where the child was');
+  for (let i = 0; i < 10; i++) { t.id('anotherId01'); t.playing(); }
+  assert.ok(t.loads.length <= loads + 5, 'endless switching stops instead of looping');
+}
+{
+  const t = setup();
+  t.context.selectVideo('16LuvR2CARA', 0, 1); t.ready(); t.playing(); t.ended();
+  const loads = t.loads.length;
+  t.id('anotherId01'); t.playing();
+  assert.equal(t.loads.length, loads, 'after the end a tapped suggestion does not play');
+  assert.equal(t.cued.at(-1).videoId, '16LuvR2CARA', 'the allowed video is shown again, paused');
+}
+console.log('Player tests passed: resume, duplicate initialization, identity, delayed ready, pause, session isolation, completion, smooth start, foreign videos blocked.');
