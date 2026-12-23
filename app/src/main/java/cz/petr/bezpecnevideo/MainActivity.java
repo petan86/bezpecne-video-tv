@@ -323,7 +323,7 @@ public final class MainActivity extends Activity {
                 break;
             default:
                 ImageView icon = new ImageView(this);
-                icon.setImageResource(cz.petr.bezpecnevideo.R.drawable.app_icon);
+                icon.setImageResource(localIcon());
                 picture = icon;
                 title = L.t("Vítejte v Bezpečném videu", "Welcome to Safe Video");
                 body = L.t("Děti tu vidí jen videa, která jim sami povolíte. Žádná doporučená videa, žádné vyhledávání, žádné nekonečné posouvání.",
@@ -421,7 +421,7 @@ public final class MainActivity extends Activity {
         String[][] others = {{"📋", L.t("Kopírovat", "Copy")}, {"💬", L.t("Zprávy", "Messages")}};
         for (String[] other : others) apps.addView(guideShareApp(text(other[0], 34, Color.WHITE), other[1], false));
         ImageView ours = new ImageView(this);
-        ours.setImageResource(cz.petr.bezpecnevideo.R.drawable.app_icon);
+        ours.setImageResource(localIcon());
         apps.addView(guideShareApp(ours, L.t("Bezpečné video", "Safe Video"), true));
         apps.addView(guideShareApp(text("✉", 34, Color.WHITE), L.t("E-mail", "Email"), false));
         sheet.addView(apps);
@@ -1752,17 +1752,12 @@ public final class MainActivity extends Activity {
         helpCard(column, L.t("📺  Tablet a TV spolu", "📺  Tablet and TV together"),
                 L.t("Na tabletu: Propojení → Propojit s TV a zadat kód z TV. Co přidáte na tabletu, objeví se na TV, a naopak.",
                     "On the tablet: Linking → Link with TV and enter the TV's code. What you add on the tablet appears on the TV, and back."));
-        column.addView(sectionTitle(L.t("AŤ DÍTĚ NEOTEVŘE YOUTUBE", "KEEP THE CHILD OUT OF YOUTUBE")));
-        helpCard(column, L.t("🚫  Vypněte aplikaci YouTube", "🚫  Turn off the YouTube app"),
-                L.t("Nastavení → Aplikace → YouTube → Vypnout. Ikona zmizí a dítě YouTube neotevře.\n"
-                        + "Když chcete přidat videa: YouTube zapnete (stejné místo → Zapnout), pošlete videa přes Sdílet do fronty a zase ho vypnete. "
-                        + "Nebo přidejte video z prohlížeče či vložením odkazu – YouTube pak zapínat nemusíte.\n"
-                        + "Vypnutí není chráněné heslem: starší dítě si ho v Nastavení může vrátit.",
-                    "Settings → Apps → YouTube → Disable. The icon disappears and the child cannot open YouTube.\n"
-                        + "To add a video: enable YouTube (same place → Enable), choose Share → Safe Video, then disable it again. "
-                        + "Or add the video from the browser or by pasting a link – then YouTube can stay off.\n"
-                        + "Disabling is not protected by a password: an older child could turn it back on in Settings."));
         return guide;
+    }
+
+    /** The app icon with the name in the language chosen in the app (the launcher follows the device). */
+    private int localIcon() {
+        return L.czech() ? cz.petr.bezpecnevideo.R.drawable.app_icon_cs : cz.petr.bezpecnevideo.R.drawable.app_icon_en;
     }
 
     private void helpCard(LinearLayout column, String title, String body) {

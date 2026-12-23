@@ -18,6 +18,13 @@ rodič ho nastaví při prvním spuštění.
   limity slaďují samy v domácí síti (tablet se ptá každých 15 s, když je aplikace otevřená; TV je
   centrum, službu `_bvplay._tcp` ohlašuje přes mDNS).
 
+## Ikona
+
+Dvě varianty: `res/drawable-nodpi/app_icon.png` („Safe video“, výchozí pro všechny jazyky) a
+`res/drawable-cs-nodpi/app_icon.png` („Bezpečné video“ pro češtinu); stejně `tv_banner.png`.
+Do Play Console nahrajte 512×512 ikonu `app_icon_en.png` jako výchozí a `app_icon_cs.png` jako
+lokalizovanou grafiku pro češtinu.
+
 ## 1. Upload key (jednou)
 
 ```
