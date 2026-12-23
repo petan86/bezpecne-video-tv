@@ -552,25 +552,16 @@ public final class MainActivity extends Activity {
         currentGallery = null;
         activeProfile = null;
         // One tile per profile plus a PIN-protected parent tile. Holding OK on any tile also opens
-        // the parent area. Many profiles scroll horizontally.
-        LinearLayout tiles = new LinearLayout(this);
-        tiles.setOrientation(LinearLayout.HORIZONTAL);
-        tiles.setGravity(Gravity.CENTER);
+        // the parent area. Tiles wrap onto more rows when they do not fit (tablet held upright).
+        FlowRow tiles = new FlowRow(this, dp(24)).centered();
         List<VideoStore.Profile> profiles = store.profiles();
-        int width = profiles.size() <= 3 ? 250 : 200, height = profiles.size() <= 3 ? 230 : 200;
-        // Narrow screens (tablet held upright): shrink the tiles so they and the parent tile fit.
-        float density = getResources().getDisplayMetrics().density;
-        int screen = Math.round(getResources().getDisplayMetrics().widthPixels / density);
-        if (!profiles.isEmpty()) {
-            int fit = (screen - 24 - 178 - 28 * profiles.size()) / profiles.size();
-            if (fit < width) width = Math.max(140, fit);
-        }
+        int width = profiles.size() <= 3 ? 240 : 200, height = profiles.size() <= 3 ? 220 : 190;
         Button first = null;
         for (VideoStore.Profile profile : profiles) {
             Button tile = profileButton(profile.emoji, profile.name, profile.color, profile.id);
             if (first == null) first = tile;
-            LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(dp(width), dp(height));
-            size.setMargins(dp(14), 0, dp(14), 0);
+            ViewGroup.MarginLayoutParams size = new ViewGroup.MarginLayoutParams(dp(width), dp(height));
+            size.setMargins(dp(12), 0, dp(12), 0);
             tiles.addView(tile, size);
         }
         int queued = store.queue().size();
@@ -578,14 +569,16 @@ public final class MainActivity extends Activity {
         parent.setTextSize(24);
         parent.setContentDescription(L.t("Rodičovská správa – přidat video nebo profil", "Parent area – add a video or profile"));
         parent.setOnClickListener(v -> requestPin(this::openParentArea));
-        LinearLayout.LayoutParams parentSize = new LinearLayout.LayoutParams(dp(150), dp(height));
-        parentSize.setMargins(dp(14), 0, dp(14), 0);
+        ViewGroup.MarginLayoutParams parentSize = new ViewGroup.MarginLayoutParams(dp(150), dp(height));
+        parentSize.setMargins(dp(12), 0, dp(12), 0);
         tiles.addView(parent, parentSize);
-        android.widget.HorizontalScrollView scroller = new android.widget.HorizontalScrollView(this);
+        tiles.setPadding(dp(12), dp(24), dp(12), dp(90)); // room for the guide button below
+        ScrollView scroller = new ScrollView(this);
         scroller.setFillViewport(true);
-        scroller.setHorizontalScrollBarEnabled(false);
-        scroller.setBackgroundColor(DARK);
-        scroller.addView(tiles, new FrameLayout.LayoutParams(-2, -1));
+        scroller.setVerticalScrollBarEnabled(false);
+        FrameLayout centre = new FrameLayout(this);
+        centre.addView(tiles, new FrameLayout.LayoutParams(-1, -2, Gravity.CENTER));
+        scroller.addView(centre, new FrameLayout.LayoutParams(-1, -1));
         // Small, out of the way: go through the picture guide again (it only explains, nothing changes).
         FrameLayout home = new FrameLayout(this);
         home.setBackgroundColor(DARK);
