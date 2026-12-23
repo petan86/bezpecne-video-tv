@@ -145,7 +145,7 @@ public final class MainActivity extends Activity {
         handleShared(intent);
     }
 
-    /** Debug builds only: {@code adb shell am start ... --es preview limit|tabs|queue|repeat} shows that screen. */
+    /** Debug builds only: {@code adb shell am start ... --es preview limit|tabs|queue|repeat|help} shows that screen. */
     private boolean handlePreview(android.content.Intent intent) {
         String preview = intent == null ? null : intent.getStringExtra("preview");
         if (!BuildConfig.DEBUG || preview == null) return false;
@@ -164,6 +164,7 @@ public final class MainActivity extends Activity {
         else if ("queue".equals(preview)) showQueue(null);
         else if ("repeat".equals(preview)) chooseRepeat(profiles.get(0));
         else if ("repeats".equals(preview)) chooseRepeat();
+        else if ("help".equals(preview)) { parentTab = TAB_HELP; showParentArea(); }
         else showLimitReached(profiles.get(0).id);
         return true;
     }
@@ -1807,6 +1808,18 @@ public final class MainActivity extends Activity {
         helpCard(column, L.t("📺  Tablet a TV spolu", "📺  Tablet and TV together"),
                 L.t("Na tabletu: Propojení → Propojit s TV a zadat kód z TV. Co přidáte na tabletu, objeví se na TV, a naopak.",
                     "On the tablet: Linking → Link with TV and enter the TV's code. What you add on the tablet appears on the TV, and back."));
+        column.addView(sectionTitle(L.t("ABY SE VIDEA NEOPAKOVALA", "SO VIDEOS DON'T REPEAT")));
+        helpCard(column, L.t("🔁  Opakování videí", "🔁  Repeating videos"),
+                L.t("Správce → Pravidla → Opakování videí, pak vyberte dítě a jeden ze tří režimů:\n"
+                        + "🔁 Ukazovat vše – všechna videa jako dosud.\n"
+                        + "⬇️ Zhlédnutá na konec – co dítě dnes nebo včera dokoukalo, je až na konci, ztlumené a s ✓.\n"
+                        + "🙈 Skrýt zhlédnutá – co dítě dnes nebo včera dokoukalo, se neukáže. Kdyby nezbylo nic, ukážou se všechna.\n"
+                        + "Za zhlédnuté se počítá video dokoukané do konce. Za dva dny se zase ukazuje normálně.",
+                    "Parent area → Rules → Repeating videos, then pick a child and one of three modes:\n"
+                        + "🔁 Show everything – all videos as before.\n"
+                        + "⬇️ Watched ones last – what the child finished today or yesterday goes to the end, faded, with ✓.\n"
+                        + "🙈 Hide watched ones – what the child finished today or yesterday is hidden. If nothing were left, all are shown.\n"
+                        + "A video counts as watched when it was played to the end. Two days later it shows normally again."));
         return guide;
     }
 
@@ -2171,8 +2184,8 @@ public final class MainActivity extends Activity {
     private void chooseRepeat(VideoStore.Profile profile) {
         String[] options = {
                 L.t("🔁  Ukazovat vše\nVšechna videa jako dosud.", "🔁  Show everything\nAll videos as before."),
-                L.t("⬇  Zhlédnutá na konec\nDnes a včera dokoukaná videa jsou až na konci, ztlumená a s ✓.",
-                        "⬇  Watched ones last\nVideos finished today or yesterday go to the end, faded, with ✓."),
+                L.t("⬇️  Zhlédnutá na konec\nDnes a včera dokoukaná videa jsou až na konci, ztlumená a s ✓.",
+                        "⬇️  Watched ones last\nVideos finished today or yesterday go to the end, faded, with ✓."),
                 L.t("🙈  Skrýt zhlédnutá\nDnes a včera dokoukaná videa se neukážou. Když by nezbylo nic, ukážou se všechna.",
                         "🙈  Hide watched ones\nVideos finished today or yesterday are hidden. If nothing were left, all are shown.")};
         new AlertDialog.Builder(this).setTitle(profile.emoji + "  " + profile.name)
