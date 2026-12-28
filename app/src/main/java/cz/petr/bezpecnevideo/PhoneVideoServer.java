@@ -267,7 +267,10 @@ final class PhoneVideoServer implements AutoCloseable {
                             ? "Vložte odkaz na YouTube video nebo kanál." : L.t("Vložte odkaz na konkrétní YouTube video.", "Paste a link to a specific YouTube video."))); return; }
                     JSONObject result;
                     try { result = lookup.find(id); }
-                    catch (Exception ignored) { result = new JSONObject().put("title", "").put("warning", L.t("Název se nepodařilo načíst. Můžete ho doplnit ručně.", "The title could not be loaded. You can type it in.")); }
+                    catch (Exception failed) {
+                        if (YouTubePreview.unplayable(failed)) result = new JSONObject().put("title", "").put("unplayable", true)
+                                .put("warning", YouTubePreview.unplayableWarning());
+                        else result = new JSONObject().put("title", "").put("warning", L.t("Název se nepodařilo načíst. Můžete ho doplnit ručně.", "The title could not be loaded. You can type it in.")); }
                     result.put("id", id);
                     respond(client, 200, "application/json", result.toString());
                 } else if ("/api/add".equals(request.path)) {
@@ -365,14 +368,15 @@ final class PhoneVideoServer implements AutoCloseable {
         if (typedTitle.length() > 180) typedTitle = typedTitle.substring(0, 180);
         String videoId = VideoStore.extractVideoId(link);
         if (videoId != null) {
-            String title = typedTitle;
+            String title = typedTitle, warning = "";
             if (title.isEmpty()) {
-                try { title = lookup.find(videoId).optString("title"); } catch (Exception ignored) { }
+                try { title = lookup.find(videoId).optString("title"); }
+                catch (Exception failed) { if (YouTubePreview.unplayable(failed)) warning = "\n⚠ " + YouTubePreview.unplayableWarning(); }
                 if (title.isEmpty()) title = "YouTube video " + videoId;
             }
             boolean saved;
             synchronized (lifecycle) { saved = isOpen() && save.add(profile, videoId, title); }
-            respond(client, saved ? 200 : 500, "text/plain", saved ? L.t("✓ Přidáno – ", "✓ Added – ") + profileName + ": " + title
+            respond(client, saved ? 200 : 500, "text/plain", saved ? L.t("✓ Přidáno – ", "✓ Added – ") + profileName + ": " + title + warning
                     : L.t("Video se nepodařilo uložit.", "The video could not be saved."));
             return;
         }

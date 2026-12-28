@@ -9,6 +9,17 @@ final class YouTubePreview {
 
     private YouTubePreview() { }
 
+    /** YouTube answered that this video cannot be played in other apps (unlike a network problem). */
+    static boolean unplayable(Exception error) {
+        return error instanceof cz.petr.youtube.YouTubeException
+                && ((cz.petr.youtube.YouTubeException) error).reason == cz.petr.youtube.YouTubeException.Reason.NOT_FOUND;
+    }
+
+    static String unplayableWarning() {
+        return L.t("Tohle video v aplikaci nepůjde přehrát. Autor zakázal přehrávání mimo YouTube, nebo je video soukromé či smazané.",
+                "This video will not play in the app. Its author does not allow playback outside YouTube, or it is private or deleted.");
+    }
+
     static JSONObject lookup(String id) throws Exception {
         // Always contact YouTube; never fetch a URL supplied by the phone.
         OEmbed.Info info = OEmbed.lookup(id, TRANSPORT);

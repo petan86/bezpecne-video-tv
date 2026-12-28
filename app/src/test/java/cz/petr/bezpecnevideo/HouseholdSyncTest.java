@@ -188,16 +188,112 @@ public class HouseholdSyncTest {
     @Test public void repeatModeIsSharedWithTheTv() throws Exception {
         VideoStore tv = new VideoStore(memoryPrefs()), tablet = new VideoStore(memoryPrefs());
         String anicka = tablet.addProfile("Anička", "🦄");
-        tablet.setRepeatMode(anicka, VideoStore.REPEAT_HIDE);
+        assertEquals("watched videos go to History by default", VideoStore.REPEAT_HIDE, tablet.repeatMode(anicka));
+        tablet.setRepeatMode(anicka, VideoStore.REPEAT_ALL);
         tablet.startSync("http://tv:32797", "759993");
         sync(tablet, tv);
-        assertEquals("a mode set before pairing reaches the TV", VideoStore.REPEAT_HIDE, tv.repeatMode(anicka));
+        assertEquals("a mode set before pairing reaches the TV", VideoStore.REPEAT_ALL, tv.repeatMode(anicka));
         tv.setRepeatMode(anicka, VideoStore.REPEAT_LAST);
         sync(tablet, tv);
         assertEquals(VideoStore.REPEAT_LAST, tablet.repeatMode(anicka));
         assertFalse(tv.setRepeatMode(anicka, 7));
         assertFalse(tv.apply(new org.json.JSONObject().put("op", "setRepeat").put("profile", anicka).put("mode", "x")));
         assertEquals(VideoStore.REPEAT_LAST, tv.repeatMode(anicka));
+    }
+
+    @Test public void sameNamedProfilesMergeOnFirstPairing() throws Exception {
+        VideoStore tv = new VideoStore(memoryPrefs()), tablet = new VideoStore(memoryPrefs());
+        String onTv = tv.addProfile("Petr", "🐶"), onTablet = tablet.addProfile("petr", "🐶");
+        tv.addVideo(onTv, "2DGmX8F3cPo", "Na TV");
+        String lego = tv.addCategory(onTv, "Lego");
+        tv.setDailyLimit(onTv, 30);
+        tablet.addVideo(onTablet, "16LuvR2CARA", "Z tabletu");
+        tablet.addVideo(onTablet, "aaaaaaaaaaa", "Auto");
+        tablet.moveVideo(onTablet, "16LuvR2CARA", tablet.addCategory(onTablet, "LEGO"));
+        String cars = tablet.addCategory(onTablet, "Auta");
+        tablet.moveVideo(onTablet, "aaaaaaaaaaa", cars);
+        tablet.setDailyLimit(onTablet, 90);
+
+        tablet.startSync("http://tv:32797", "759993");
+        // One request at a time: the merge must hold between batches.
+        while (tablet.pendingOps().length() > 0) { tv.apply(tablet.pendingOps().getJSONObject(0)); tablet.dropOps(1); }
+        tablet.importLibrary(tv.exportLibrary());
+
+        for (VideoStore store : new VideoStore[]{tv, tablet}) {
+            assertEquals(1, store.profiles().size());
+            assertEquals(onTv, store.profiles().get(0).id);
+            assertEquals(3, store.videos(onTv).size());
+            assertEquals("same-named tabs merge too", 2, store.categories(onTv).size());
+            assertEquals(lego, store.videos(onTv).get(1).categoryId);
+            assertEquals(cars, store.videos(onTv).get(2).categoryId);
+            assertEquals("the limit set on the TV stays", 30, store.dailyLimit(onTv));
+        }
+        // After the merge the tablet uses the TV's profile, and its changes apply normally.
+        tablet.setDailyLimit(onTv, 45);
+        sync(tablet, tv);
+        assertEquals(45, tv.dailyLimit(onTv));
+    }
+
+    @Test public void deletingAMergedDuplicateKeepsTheTvProfile() throws Exception {
+        VideoStore tv = new VideoStore(memoryPrefs()), tablet = new VideoStore(memoryPrefs());
+        String kids = tv.addProfile("Petr", "🐶");
+        tv.addVideo(kids, "2DGmX8F3cPo", "Na TV");
+        String duplicate = tablet.addProfile("Petr", "🐶");
+        tablet.startSync("http://tv:32797", "759993");
+        tablet.removeProfile(duplicate);
+        sync(tablet, tv);
+        assertEquals(1, tv.profiles().size());
+        assertTrue(has(tablet, kids, "2DGmX8F3cPo"));
+    }
+
+    private static String queued(VideoStore store) {
+        StringBuilder all = new StringBuilder();
+        for (VideoStore.Video video : store.queue()) all.append(video.id).append('=').append(video.title).append(' ');
+        return all.toString().trim();
+    }
+
+    @Test public void queueIsSharedBothWays() throws Exception {
+        VideoStore tv = new VideoStore(memoryPrefs()), tablet = new VideoStore(memoryPrefs());
+        String kids = pairedProfile(tv, tablet);
+        tablet.enqueue("16LuvR2CARA", "");
+        tablet.setQueuedTitle("16LuvR2CARA", "Z tabletu");
+        tv.enqueue("2DGmX8F3cPo", "Z TV");
+        sync(tablet, tv);
+        assertEquals("2DGmX8F3cPo=Z TV 16LuvR2CARA=Z tabletu", queued(tv));
+        assertEquals(queued(tv), queued(tablet));
+
+        // Given to a child on the TV: gone from the tablet's queue, and the video is there.
+        tv.addVideo(kids, "16LuvR2CARA", "Z tabletu");
+        tv.removeQueued(java.util.Collections.singleton("16LuvR2CARA"));
+        sync(tablet, tv);
+        assertEquals("2DGmX8F3cPo=Z TV", queued(tablet));
+        assertTrue(has(tablet, kids, "16LuvR2CARA"));
+
+        tablet.removeQueued(java.util.Collections.singleton("2DGmX8F3cPo"));
+        sync(tablet, tv);
+        assertEquals("", queued(tv));
+        sync(tablet, tv);
+        assertEquals("nothing comes back", "", queued(tablet) + queued(tv));
+    }
+
+    @Test public void queueFromBeforeTheUpdateReachesTheTv() throws Exception {
+        SharedPreferences saved = memoryPrefs();
+        VideoStore tv = new VideoStore(memoryPrefs()), tablet = new VideoStore(saved);
+        // Queued before pairing, like a queue left by a version that did not share it.
+        tablet.enqueue("16LuvR2CARA", "Starší");
+        tablet.startSync("http://tv:32797", "759993");
+
+        org.json.JSONObject oldTv = tv.exportLibrary();
+        oldTv.remove("queue");
+        tablet.importLibrary(oldTv);
+        assertEquals("a TV with an older version does not clear the queue", "16LuvR2CARA=Starší", queued(tablet));
+
+        sync(tablet, tv);
+        assertEquals("16LuvR2CARA=Starší", queued(tablet));
+        sync(tablet, tv);
+        assertEquals("16LuvR2CARA=Starší", queued(tv));
+        assertEquals(0, tablet.pendingOps().length());
+        assertFalse(tv.apply(new org.json.JSONObject().put("op", "enqueue").put("id", "<script>")));
     }
 
     @Test public void invalidChangesFromTheNetworkAreIgnored() throws Exception {

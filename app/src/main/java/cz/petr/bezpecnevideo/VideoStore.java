@@ -129,13 +129,13 @@ final class VideoStore {
         } catch (JSONException impossible) { return false; }
         prefs.edit().putString("custom_profiles", values.toString())
                 .remove("videos_" + id).remove("channels_" + id).remove("categories_" + id)
-                .remove("removed_builtin_" + id).remove("limit_" + id).remove("repeat_" + id).apply();
+                .remove("removed_builtin_" + id).remove("limit_" + id).remove("watchedmode_" + id).apply();
         journal("removeProfile", "id", id);
         return true;
     }
 
     // ---- Queue: videos shared from YouTube that a parent has not given to a child yet ----
-    // Only on this device (never synced); children never see queued videos.
+    // Shared with paired devices, so videos sent from a tablet can be sorted on the TV; children never see them.
 
     static final int QUEUE_LIMIT = 200;
 
@@ -165,8 +165,10 @@ final class VideoStore {
         List<Video> queue = queue();
         for (Video video : queue) if (video.id.equals(id)) return queue.size();
         if (queue.size() >= QUEUE_LIMIT) return -1;
-        queue.add(new Video(id, title == null ? "" : title.trim(), "", ""));
+        String clean = title == null ? "" : title.trim();
+        queue.add(new Video(id, clean, "", ""));
         saveQueue(queue);
+        journal("enqueue", "id", id, "title", clean);
         return queue.size();
     }
 
@@ -174,14 +176,22 @@ final class VideoStore {
     synchronized void setQueuedTitle(String id, String title) {
         if (title == null || title.trim().isEmpty()) return;
         List<Video> queue = queue(), changed = new ArrayList<>();
-        for (Video video : queue) changed.add(video.id.equals(id) ? new Video(video.id, title.trim(), "", "") : video);
+        boolean found = false;
+        for (Video video : queue) {
+            boolean same = video.id.equals(id);
+            found |= same;
+            changed.add(same ? new Video(video.id, title.trim(), "", "") : video);
+        }
+        if (!found) return; // already given to a child or deleted
         saveQueue(changed);
+        journal("titleQueued", "id", id, "title", title.trim());
     }
 
     synchronized void removeQueued(java.util.Collection<String> ids) {
-        List<Video> rest = new ArrayList<>();
-        for (Video video : queue()) if (!ids.contains(video.id)) rest.add(video);
+        List<Video> rest = new ArrayList<>(), removed = new ArrayList<>();
+        for (Video video : queue()) (ids.contains(video.id) ? removed : rest).add(video);
         saveQueue(rest);
+        for (Video video : removed) journal("dequeue", "id", video.id);
     }
 
     synchronized boolean addVideo(String profile, String url, String title) {
@@ -348,18 +358,21 @@ final class VideoStore {
     /** Daily screen-time limit of a profile in minutes; 0 means no limit. Shared with paired devices. */
     synchronized int dailyLimit(String profile) { return prefs.getInt("limit_" + profile, 0); }
 
-    /** How watched videos show for a profile: everything, watched ones last, or watched ones hidden. */
-    static final int REPEAT_ALL = 0, REPEAT_LAST = 1, REPEAT_HIDE = 2;
+    /**
+     * How watched videos show for a profile: everything, watched ones last, or watched ones only in the
+     * History tab (the default). Stored under a new key, because the old one held "everything" by default.
+     */
+    static final int REPEAT_ALL = 0, REPEAT_LAST = 1, REPEAT_HIDE = 2, REPEAT_DEFAULT = REPEAT_HIDE;
 
     synchronized int repeatMode(String profile) {
-        int mode = prefs.getInt("repeat_" + profile, REPEAT_ALL);
-        return mode < REPEAT_ALL || mode > REPEAT_HIDE ? REPEAT_ALL : mode;
+        int mode = prefs.getInt("watchedmode_" + profile, REPEAT_DEFAULT);
+        return mode < REPEAT_ALL || mode > REPEAT_HIDE ? REPEAT_DEFAULT : mode;
     }
 
     synchronized boolean setRepeatMode(String profile, int mode) {
         if (!validProfile(profile) || mode < REPEAT_ALL || mode > REPEAT_HIDE) return false;
         if (repeatMode(profile) == mode) return true;
-        prefs.edit().putInt("repeat_" + profile, mode).apply();
+        prefs.edit().putInt("watchedmode_" + profile, mode).apply();
         journal("setRepeat", "profile", profile, "mode", Integer.toString(mode));
         return true;
     }
@@ -481,7 +494,7 @@ final class VideoStore {
                         ops.put(op("addChannel").put("profile", profile.id).put("id", channel.id).put("title", channel.title));
                     if (dailyLimit(profile.id) > 0)
                         ops.put(op("setLimit").put("profile", profile.id).put("minutes", Integer.toString(dailyLimit(profile.id))));
-                    if (repeatMode(profile.id) != REPEAT_ALL)
+                    if (repeatMode(profile.id) != REPEAT_DEFAULT)
                         ops.put(op("setRepeat").put("profile", profile.id).put("mode", Integer.toString(repeatMode(profile.id))));
                     for (String removed : prefs.getStringSet("removed_builtin_" + profile.id, java.util.Collections.emptySet()))
                         ops.put(op("removeBuiltIn").put("profile", profile.id).put("id", removed));
@@ -494,7 +507,7 @@ final class VideoStore {
     synchronized void updateSyncOrigin(String origin) { prefs.edit().putString("sync_origin", origin).apply(); }
 
     synchronized void stopSync() {
-        prefs.edit().remove("sync_origin").remove("sync_code").remove("sync_ops").remove("sync_last").apply();
+        prefs.edit().remove("sync_origin").remove("sync_code").remove("sync_ops").remove("sync_last").remove("sync_queue").apply();
     }
 
     /** Changes made on this device that the TV has not received yet. */
@@ -546,7 +559,8 @@ final class VideoStore {
                         .put("limit", prefs.getInt("limit_" + profile.id, 0))
                         .put("repeat", repeatMode(profile.id)));
             }
-            result.put("profiles", custom).put("library", library);
+            result.put("profiles", custom).put("library", library)
+                    .put("queue", new JSONArray(prefs.getString("queue", "[]")));
         } catch (JSONException ignored) { }
         return result;
     }
@@ -574,7 +588,7 @@ final class VideoStore {
             if (profile.custom && !keep.contains(profile.id))
                 edit.remove("videos_" + profile.id).remove("channels_" + profile.id)
                         .remove("categories_" + profile.id).remove("removed_builtin_" + profile.id).remove("limit_" + profile.id)
-                        .remove("repeat_" + profile.id);
+                        .remove("watchedmode_" + profile.id);
         edit.putString("custom_profiles", profilesOut.toString());
         java.util.List<String> ids = new ArrayList<>(keep);
         ids.add(MATYSEK); ids.add(FILIPEK); ids.add(HUDBA);
@@ -590,11 +604,26 @@ final class VideoStore {
             edit.putStringSet("removed_builtin_" + id, removed);
             int limit = data.optInt("limit", 0);
             edit.putInt("limit_" + id, limit < 0 || limit > 600 ? 0 : limit);
-            int repeat = data.optInt("repeat", REPEAT_ALL);
-            edit.putInt("repeat_" + id, repeat < REPEAT_ALL || repeat > REPEAT_HIDE ? REPEAT_ALL : repeat);
+            int repeat = data.optInt("repeat", REPEAT_DEFAULT);
+            edit.putInt("watchedmode_" + id, repeat < REPEAT_ALL || repeat > REPEAT_HIDE ? REPEAT_DEFAULT : repeat);
+        }
+        JSONArray local = pendingOps();
+        JSONArray sharedQueue = state.optJSONArray("queue"); // null: the TV has an older version, keep ours
+        if (sharedQueue != null) {
+            JSONArray queueOut = new JSONArray();
+            for (int i = 0; i < sharedQueue.length() && i < QUEUE_LIMIT; i++) {
+                JSONObject item = sharedQueue.getJSONObject(i);
+                if (item.optString("id").matches("[A-Za-z0-9_-]{11}"))
+                    queueOut.put(new JSONObject().put("id", item.getString("id")).put("title", limit(item.optString("title"), 180)));
+            }
+            if (!prefs.getBoolean("sync_queue", false)) {
+                // First time the queue is shared: videos already waiting here go to the TV too.
+                for (Video video : queue()) local.put(op("enqueue").put("id", video.id).put("title", video.title));
+                edit.putString("sync_ops", local.toString()).putBoolean("sync_queue", true);
+            }
+            edit.putString("queue", queueOut.toString());
         }
         edit.commit();
-        JSONArray local = pendingOps();
         replaying = true;
         try { for (int i = 0; i < local.length(); i++) apply(local.optJSONObject(i)); }
         finally { replaying = false; }
@@ -603,15 +632,45 @@ final class VideoStore {
 
     private static String limit(String value, int max) { return value.length() > max ? value.substring(0, max) : value; }
 
+    /**
+     * Profiles and tabs that another device created under a name already used here: its id → ours.
+     * Its later changes, which still use its own id, then land in the one merged profile or tab.
+     */
+    private String mergedInto(String id) {
+        try { return new JSONObject(prefs.getString("sync_merged", "{}")).optString(id, ""); }
+        catch (JSONException broken) { return ""; }
+    }
+
+    private void setMerged(String id, String into) {
+        JSONObject all;
+        try { all = new JSONObject(prefs.getString("sync_merged", "{}")); }
+        catch (JSONException broken) { all = new JSONObject(); }
+        try { if (into == null) all.remove(id); else all.put(id, into); }
+        catch (JSONException impossible) { return; }
+        prefs.edit().putString("sync_merged", all.toString()).apply();
+    }
+
+    private static boolean sameName(String first, String second) {
+        return first.trim().replaceAll("\\s+", " ").equalsIgnoreCase(second.trim().replaceAll("\\s+", " "));
+    }
+
     /** Applies one change sent by a paired device (on the TV) or replayed locally. Unknown changes are ignored. */
     synchronized boolean apply(JSONObject change) {
         if (change == null) return false;
         String profile = change.optString("profile"), id = change.optString("id"), title = change.optString("title");
+        // A profile merged by name: what the parent already set here wins over the other device's settings.
+        String ours = profile(profile) == null ? mergedInto(profile) : "";
+        boolean merged = !ours.isEmpty();
+        if (merged) profile = ours;
         switch (change.optString("op")) {
             case "addProfile": {
                 String name = change.optString("name").trim();
                 if (!id.matches("p[0-9a-f]{12}") || name.isEmpty() || name.length() > 30) return false;
                 if (profile(id) != null) return true;
+                for (Profile existing : profiles()) if (sameName(existing.name, name)) {
+                    setMerged(id, existing.id);
+                    return true;
+                }
                 JSONArray values = new JSONArray();
                 try {
                     for (Profile existing : profiles()) if (existing.custom) values.put(existing.toJson());
@@ -621,9 +680,15 @@ final class VideoStore {
                 prefs.edit().putString("custom_profiles", values.toString()).apply();
                 return true;
             }
-            case "removeProfile": return removeProfile(id);
+            case "removeProfile":
+                // Deleted on the other device before it learned about the merge: ours stays.
+                if (profile(id) == null && !mergedInto(id).isEmpty()) { setMerged(id, null); return true; }
+                return removeProfile(id);
             case "addVideo": return id.matches("[A-Za-z0-9_-]{11}") && addVideo(profile, id, limit(title, 180));
             case "removeVideo": removeVideo(profile, id); return true;
+            case "enqueue": return id.matches("[A-Za-z0-9_-]{11}") && enqueue(id, limit(title, 180)) >= 0;
+            case "titleQueued": setQueuedTitle(id, limit(title, 180)); return true;
+            case "dequeue": removeQueued(java.util.Collections.singleton(id)); return true;
             case "addChannel": return addChannel(profile, id, limit(title, 180));
             case "removeChannel": removeChannel(profile, id); return true;
             case "removeBuiltIn":
@@ -633,27 +698,50 @@ final class VideoStore {
                 if (!validProfile(profile) || !id.matches("[0-9a-fA-F-]{36}") || title.trim().isEmpty()) return false;
                 List<Category> current = categories(profile);
                 for (Category category : current) if (category.id.equals(id)) return true;
+                if (merged) for (Category category : current) if (sameName(category.title, title)) {
+                    setMerged(id, category.id);
+                    return true;
+                }
                 current.add(new Category(id, limit(title.trim(), 60), validColor(change.optInt("color", TAB_COLORS[current.size() % TAB_COLORS.length])),
                         validTabEmoji(change.optString("emoji", TAB_EMOJI[0]))));
                 saveCategories(profile, current);
                 return true;
             }
-            case "moveVideo": return moveVideo(profile, id, change.optString("category"));
+            case "moveVideo": {
+                String category = change.optString("category");
+                if (merged) {
+                    for (Video video : videos(profile)) if (video.id.equals(id) && !video.categoryId.isEmpty()) return true;
+                    category = ourCategory(profile, category);
+                }
+                return moveVideo(profile, id, category);
+            }
             case "editCategory":
+                if (merged && !ourCategory(profile, id).equals(id)) return true;
                 return editCategory(profile, id, limit(title, 60), change.optString("emoji", TAB_EMOJI[0]), change.optInt("color", TAB_COLORS[0]));
             case "setRepeat": {
                 int mode;
                 try { mode = Integer.parseInt(change.optString("mode")); } catch (NumberFormatException invalid) { return false; }
+                if (merged && repeatMode(profile) != REPEAT_DEFAULT) return true;
                 return setRepeatMode(profile, mode);
             }
             case "setLimit": {
                 int minutes;
                 try { minutes = Integer.parseInt(change.optString("minutes")); } catch (NumberFormatException invalid) { return false; }
+                if (merged && dailyLimit(profile) > 0) return true;
                 return setDailyLimit(profile, minutes);
             }
-            case "removeCategory": return removeCategory(profile, change.optString("id"));
+            case "removeCategory":
+                if (merged && !ourCategory(profile, id).equals(id)) return true;
+                return removeCategory(profile, id);
             default: return false;
         }
+    }
+
+    /** Our tab for a tab id from a merged profile (the same id when that tab was not merged). */
+    private String ourCategory(String profile, String id) {
+        for (Category category : categories(profile)) if (category.id.equals(id)) return id;
+        String ours = mergedInto(id);
+        return ours.isEmpty() ? id : ours;
     }
 
     /** První odkaz na video v textu ze Sdílet nebo schránky („Podívej… https://youtu.be/…“). */

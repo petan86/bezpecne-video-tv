@@ -16,7 +16,7 @@ Platí pro aplikaci **Bezpečné video** z Google Play (balíček `cz.petr.bezpe
 
 - Profily (jméno nebo přezdívka a obrázek, které zadá rodič).
 - Seznam videí povolených rodičem, jejich názvy a kategorie, a fronta videí poslaných přes Sdílet,
-  která ještě čekají na přiřazení dítěti (jen v tomto zařízení).
+  která ještě čekají na přiřazení dítěti (sdílí se jen s vašimi propojenými zařízeními v domácí síti).
 - Rozkoukaná videa (kde dítě skončilo) a dnes odkoukaný čas kvůli časovým limitům.
 - Rodičovský PIN, uložený jen jako bezpečný otisk (hash), ne jako čitelný text.
 - Kód pro spárování počítače nebo telefonu v domácí síti.
@@ -79,7 +79,7 @@ Effective from: FILL IN RELEASE DATE
 
 - Profiles (a name or nickname and a picture chosen by the parent).
 - The list of videos the parent allowed, with their titles and categories, and the queue of videos
-  sent with Share that still wait to be given to a child (on this device only).
+  sent with Share that still wait to be given to a child (shared only with your own linked devices on the home network).
 - Watch progress (where a child stopped) and today's watching time for the time limits.
 - The parent PIN, stored only as a secure hash, not as readable text.
 - A code that pairs a computer or phone on the home network.

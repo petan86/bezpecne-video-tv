@@ -100,6 +100,7 @@ final class LibrarySync {
             LanHttp.Response tv = check(LanHttp.get(origin, "/api/sync/state", code));
             boolean changed = store.importLibrary(new JSONObject(tv.body));
             store.markSynced();
+            if (store.pendingOps().length() > 0) soon(context); // changes made meanwhile, or the queue shared for the first time
             state = State.OK;
             if (changed) main.post(() -> { Listener current = listener; if (current != null) current.libraryChanged(); });
         } catch (CodeRejected rejected) {

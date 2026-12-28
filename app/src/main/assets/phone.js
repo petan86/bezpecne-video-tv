@@ -125,7 +125,7 @@ byId('lookup').addEventListener('submit', async event => {
         byId('add').disabled = false; byId('another').hidden = true;
         preview.hidden = false;
         message(data.warning || (channel ? 'Zkontroluj kanál a vyber, komu ho chceš povolit.'
-            : T('Zkontroluj video a vyber, komu ho chceš povolit.', 'Check the video and choose who may watch it.')));
+            : T('Zkontroluj video a vyber, komu ho chceš povolit.', 'Check the video and choose who may watch it.')), data.unplayable ? 'error' : '');
         preview.scrollIntoView({behavior: 'smooth', block: 'start'});
     } catch (error) { message(error.message, 'error'); }
     finally { byId('previewButton').disabled = false; urlInput.disabled = false; }

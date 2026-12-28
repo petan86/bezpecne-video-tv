@@ -316,6 +316,15 @@ public class PhoneVideoServerTest {
             assertTrue(response.contains("warning")); assertTrue(response.contains("16LuvR2CARA"));
         }
     }
+    @Test public void unplayableVideoIsMarkedInThePreview() throws Exception {
+        try (PhoneVideoServer server = new PhoneVideoServer(InetAddress.getByName("127.0.0.1"), "", "",
+                id -> { throw new cz.petr.youtube.YouTubeException(cz.petr.youtube.YouTubeException.Reason.NOT_FOUND, "401"); },
+                (profile, id, title) -> true)) {
+            String response = post(server, "/api/preview", "{\"url\":\"16LuvR2CARA\"}");
+            assertTrue(response.startsWith("HTTP/1.1 200"));
+            assertTrue(response.contains("\"unplayable\":true")); assertTrue(response.contains("warning"));
+        }
+    }
     @Test public void authenticatedParentCanListAndRemoveAllowedContent() throws Exception {
         List<String> removed = new ArrayList<>();
         PhoneVideoServer.Administration administration = new PhoneVideoServer.Administration() {

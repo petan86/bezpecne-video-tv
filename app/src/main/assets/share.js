@@ -96,7 +96,7 @@ async function show(link) {
         box.append(button);
     }
     $('video').hidden = false;
-    say('');
+    say(video.unplayable ? video.warning : '', video.unplayable ? 'error' : '');
 }
 
 async function add(video, profile) {

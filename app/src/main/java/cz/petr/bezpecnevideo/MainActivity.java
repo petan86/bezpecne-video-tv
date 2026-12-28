@@ -63,8 +63,8 @@ public final class MainActivity extends Activity {
     private PlaybackSession playbackSession;
     private long playbackGeneration;
     private View playerShell;
-    private View upNextScreen;
-    private Runnable upNextCountdown;
+    /** False while the app is in the background: no next video may start then. */
+    private boolean inForeground;
     /** Left/right hold on the player: when it started (0 = not held) and when it last seeked. */
     private long seekHoldStart, lastSeekAt;
     private final Runnable progressPoll = new Runnable() {
@@ -182,7 +182,11 @@ public final class MainActivity extends Activity {
         }
         Toast.makeText(this, L.t("✓ Přidáno do fronty (", "✓ Added to the queue (") + size + L.t(")  •  rozdělíte ve Správci", ")  •  sort it in the Parent area"), Toast.LENGTH_SHORT).show();
         channelExecutor.execute(() -> {
-            try { store.setQueuedTitle(id, YouTubePreview.lookup(id).optString("title", "")); } catch (Exception ignored) { }
+            try { store.setQueuedTitle(id, YouTubePreview.lookup(id).optString("title", "")); }
+            catch (Exception failed) {
+                if (YouTubePreview.unplayable(failed))
+                    store.setQueuedTitle(id, L.t("⚠ V aplikaci nepůjde přehrát", "⚠ Will not play in the app"));
+            }
         });
         if (onProfilePicker) showProfilePicker(); // the queue count on the parent tile
         // Straight back to YouTube for the next video.
@@ -201,16 +205,28 @@ public final class MainActivity extends Activity {
             return false;
         }, profile -> channelExecutor.execute(() -> {
             String title = "";
-            try { title = YouTubePreview.lookup(id).optString("title", ""); } catch (Exception ignored) { }
+            boolean unplayable = false;
+            try { title = YouTubePreview.lookup(id).optString("title", ""); }
+            catch (Exception failed) { unplayable = YouTubePreview.unplayable(failed); }
             String name = title;
+            boolean warn = unplayable;
             runOnUiThread(() -> {
                 if (isFinishing()) return;
-                boolean ok = store.addVideo(profile, id, name);
-                Toast.makeText(this, ok ? L.t("✓ Video je povolené", "✓ The video is allowed") + (name.isEmpty() ? "" : ": " + name)
-                        : L.t("Video se nepodařilo přidat", "The video could not be added"), Toast.LENGTH_LONG).show();
-                if (ok && done != null) done.run();
+                if (!warn) { saveVideo(profile, id, name, done); return; }
+                new AlertDialog.Builder(this).setTitle(L.t("Video nepůjde přehrát", "The video will not play"))
+                        .setMessage(YouTubePreview.unplayableWarning())
+                        .setPositiveButton(L.t("Nepřidávat", "Do not add"), null)
+                        .setNegativeButton(L.t("Přesto přidat", "Add anyway"), (dialog, which) -> saveVideo(profile, id, name, done))
+                        .show();
             });
         }));
+    }
+
+    private void saveVideo(String profile, String id, String name, Runnable done) {
+        boolean ok = store.addVideo(profile, id, name);
+        Toast.makeText(this, ok ? L.t("✓ Video je povolené", "✓ The video is allowed") + (name.isEmpty() ? "" : ": " + name)
+                : L.t("Video se nepodařilo přidat", "The video could not be added"), Toast.LENGTH_LONG).show();
+        if (ok && done != null) done.run();
     }
 
     // ---- Language: chosen on the first start, changed later in Parent area → Linking ----
@@ -696,36 +712,28 @@ public final class MainActivity extends Activity {
 
     private void showLibrary() {
         List<VideoStore.Video> videos = new ArrayList<>();
-        if (activeChannelFilter == null) videos.addAll(store.videos(activeProfile));
+        if (historyOpen()) videos.addAll(watchedVideos(activeProfile));
+        else if (activeChannelFilter == null) videos.addAll(store.videos(activeProfile));
         else if (activeChannelFilter.startsWith("category:")) {
             String categoryId = activeChannelFilter.substring("category:".length());
             for (VideoStore.Video video : store.videos(activeProfile))
                 if (categoryId.equals(video.categoryId)) videos.add(video);
         }
-        // Videos watched to the end today or yesterday: last and faded, or hidden (per profile).
-        int repeat = store.repeatMode(activeProfile);
-        java.util.Set<String> recent = repeat == VideoStore.REPEAT_ALL ? java.util.Collections.emptySet()
-                : history.watchedRecently(activeProfile);
+        // Watched to the end: hidden until restored in the History tab, or (parent's choice) only last and faded.
         java.util.Set<String> faded = java.util.Collections.emptySet();
-        String allWatched = null;
-        if (!recent.isEmpty()) {
+        if (store.repeatMode(activeProfile) == VideoStore.REPEAT_LAST) {
+            faded = history.watchedRecently(activeProfile);
             List<VideoStore.Video> fresh = new ArrayList<>(), seen = new ArrayList<>();
-            for (VideoStore.Video video : videos) (recent.contains(video.id) ? seen : fresh).add(video);
-            if (repeat == VideoStore.REPEAT_HIDE && !fresh.isEmpty()) videos = fresh;
-            else {
-                if (repeat == VideoStore.REPEAT_HIDE && !seen.isEmpty())
-                    allWatched = L.t("Všechna videa už jsi dnes nebo včera viděl(a) – tady jsou znovu",
-                            "You have watched every video today or yesterday – here they are again");
-                videos = new ArrayList<>(fresh);
-                videos.addAll(seen);
-                faded = recent;
-            }
+            for (VideoStore.Video video : videos) (faded.contains(video.id) ? seen : fresh).add(video);
+            videos = fresh;
+            videos.addAll(seen);
         }
         LinearLayout content = page();
         content.addView(tvHomeHeader());
         content.addView(space(12));
         content.addView(categoryRow());
         content.addView(space(18));
+        if (historyOpen() && !videos.isEmpty()) content.addView(restoreAllButton());
         LinearLayout footer = new LinearLayout(this);
         footer.setOrientation(LinearLayout.VERTICAL);
         VideoGallery grid = new VideoGallery(this, content, footer, this::play, this::videoOptions);
@@ -734,17 +742,60 @@ public final class MainActivity extends Activity {
         content.setTag(grid);
         grid.addVideos(videos, 0);
         grid.faded(faded);
-        if (allWatched != null) grid.listTitle(allWatched);
+        applyWatched(grid);
         refreshHistory();
         render(grid);
         {
-            if (videos.isEmpty()) {
+            if (videos.isEmpty() && !historyOpen()) {
                 TextView empty = text(L.t("Rodič zatím nepřidal žádné video.", "No videos have been added yet."), 18, Color.LTGRAY);
                 empty.setGravity(Gravity.CENTER);
                 empty.setPadding(0, dp(70), 0, dp(70));
                 content.addView(empty, wide());
             }
         }
+    }
+
+    /** The History tab: videos watched to the end, hidden from the list until they are restored. */
+    private static final String HISTORY_FILTER = "history";
+
+    private boolean historyOpen() { return HISTORY_FILTER.equals(activeChannelFilter); }
+
+    /** Still allowed videos the profile has watched to the end, the latest first. */
+    private List<VideoStore.Video> watchedVideos(String profile) {
+        java.util.Set<String> ids = new java.util.HashSet<>();
+        for (VideoStore.Video video : store.videos(profile)) ids.add(video.id);
+        List<VideoStore.Video> result = new ArrayList<>();
+        for (WatchHistory.Entry entry : history.entries(profile))
+            if (entry.watched && ids.contains(entry.video.id)) result.add(entry.video);
+        return result;
+    }
+
+    private View restoreAllButton() {
+        Button all = button(L.t("↺   Obnovit všechna", "↺   Restore all"), NAVY);
+        all.setLayoutParams(new LinearLayout.LayoutParams(dp(300), dp(56)));
+        all.setOnClickListener(v -> new AlertDialog.Builder(this)
+                .setTitle(L.t("Obnovit všechna zhlédnutá videa?", "Restore all watched videos?"))
+                .setMessage(L.t("Historie se vyprázdní a videa budou zase v seznamu.", "The history is emptied and the videos are back in the list."))
+                .setPositiveButton(L.t("Obnovit", "Restore"), (dialog, which) -> {
+                    history.removeWatched(activeProfile);
+                    showLibrary();
+                })
+                .setNegativeButton(L.t("Zrušit", "Cancel"), null).show());
+        return all;
+    }
+
+    /** What the gallery lists: only watched videos (History tab), or everything but them. */
+    private void applyWatched(VideoGallery grid) {
+        if (historyOpen()) {
+            grid.listTitle(L.t("Historie – už zhlédnutá videa", "History – videos already watched"));
+            grid.watchedOnly(L.t("Zatím tu nic není. Objeví se tu videa, která dokoukáš do konce.", "Nothing here yet. Videos you watch to the end will appear here."),
+                    L.t("↺  Obnovit", "↺  Restore"), video -> {
+                        history.remove(activeProfile, video.id);
+                        refreshHistory();
+                        Toast.makeText(this, L.t("✓ Video je zpátky v seznamu", "✓ The video is back in the list"), Toast.LENGTH_SHORT).show();
+                    });
+        } else if (store.repeatMode(activeProfile) == VideoStore.REPEAT_HIDE)
+            grid.hideWatched(L.t("Všechna videa už jsi viděl(a). Najdeš je v záložce Historie.", "You have watched every video. Find them in the History tab."));
     }
 
     private boolean isChannelVisible(String channelId) {
@@ -761,8 +812,9 @@ public final class MainActivity extends Activity {
         if (currentGallery == null || activeProfile == null) return;
         List<WatchHistory.Entry> all = history.entries(activeProfile);
         List<WatchHistory.Entry> continuing = new ArrayList<>();
+        boolean hide = store.repeatMode(activeProfile) == VideoStore.REPEAT_HIDE;
         for (WatchHistory.Entry entry : all) {
-            if (!entry.completed && isVideoAllowed(activeProfile, entry.video)
+            if (!entry.completed && !(hide && entry.watched) && isVideoAllowed(activeProfile, entry.video)
                     && isChannelVisible(entry.video.channelId)) continuing.add(entry);
         }
         currentGallery.history(all, continuing);
@@ -809,7 +861,8 @@ public final class MainActivity extends Activity {
     private View categoryRow() {
         List<VideoStore.Category> categories = store.categories(activeProfile);
         FlowRow row = new FlowRow(this, dp(12));
-        if (categories.isEmpty()) return row;
+        boolean hide = store.repeatMode(activeProfile) == VideoStore.REPEAT_HIDE;
+        if (categories.isEmpty() && !hide) return row;
         row.addView(tabTile("🌈", L.t("Vše", "All"), Color.rgb(70, 74, 86), activeChannelFilter == null, v -> {
             activeChannelFilter = null;
             showLibrary();
@@ -821,6 +874,10 @@ public final class MainActivity extends Activity {
                 showLibrary();
             }), tabSize());
         }
+        if (hide) row.addView(tabTile("🕘", L.t("Historie", "History"), Color.rgb(70, 74, 86), historyOpen(), v -> {
+            activeChannelFilter = HISTORY_FILTER;
+            showLibrary();
+        }), tabSize());
         return row;
     }
 
@@ -1072,14 +1129,12 @@ public final class MainActivity extends Activity {
             return;
         }
         if (activeProfile != null && remaining(activeProfile) <= 0) { showLimitReached(activeProfile); return; }
-        if (fromBeginning && activeProfile != null) history.remove(activeProfile, video.id);
         // The parent's search preview has no profile: nothing is saved to any child's history.
-        WatchHistory.Entry saved = activeProfile == null ? null : history.find(activeProfile, video.id);
-        cancelUpNext();
+        WatchHistory.Entry saved = activeProfile == null || fromBeginning ? null : history.find(activeProfile, video.id);
         playbackSession = new PlaybackSession(++playbackGeneration, activeProfile, video,
                 saved == null ? 0 : saved.resumeAt());
         View current = root.getChildAt(0);
-        if (current != playerShell && current != upNextScreen) retainedLibrary = current;
+        if (current != playerShell) retainedLibrary = current;
         requestedVideo = video.id;
         showPlayer();
     }
@@ -1197,8 +1252,8 @@ public final class MainActivity extends Activity {
             runOnUiThread(() -> {
                 PlaybackSession captured = playbackSession;
                 if (captured != null && captured.generation == session && root.getChildAt(0) == playerShell) {
-                    captureProgress(false);
-                    offerNextVideo(captured);
+                    // First save the finished video (and check today's limit), then go on.
+                    captureProgress(false, () -> playNextVideo(captured));
                 }
             });
         }
@@ -1210,72 +1265,40 @@ public final class MainActivity extends Activity {
                 String message = code == 101 || code == 150
                         ? L.t("Autor tohoto videa nepovolil přehrávání mimo YouTube.", "The author of this video does not allow playback outside YouTube.")
                         : code == 100 ? L.t("Video už na YouTube není dostupné.", "This video is no longer available on YouTube.") : L.t("Video se nepodařilo přehrát.", "The video could not be played.");
-                Toast.makeText(MainActivity.this, message, Toast.LENGTH_LONG).show();
                 closePlayer();
+                // It will never play: a parent can remove it right here. Other errors may be temporary.
+                if ((code == 100 || code == 101 || code == 150) && captured.profile != null) offerRemoval(captured.profile, captured.video, message);
+                else Toast.makeText(MainActivity.this, message, Toast.LENGTH_LONG).show();
             });
         }
     }
 
+    private void offerRemoval(String profile, VideoStore.Video video, String message) {
+        new AlertDialog.Builder(this).setTitle(video.title.split("  •  ", 2)[0]).setMessage(message)
+                .setPositiveButton(L.t("Zavřít", "Close"), null)
+                .setNegativeButton(L.t("Smazat video (PIN)", "Delete video (PIN)"), (dialog, which) -> requestPin(() -> {
+                    store.removeVideo(profile, video.id);
+                    Toast.makeText(this, L.t("✓ Video je smazané", "✓ The video was deleted"), Toast.LENGTH_LONG).show();
+                    refreshAfterChange();
+                })).show();
+    }
+
     /**
-     * After a video ends, show (instead of the player, never over it) the next allowed video of the
-     * same gallery and start it after a short countdown.
+     * After a video ends, the next allowed video of the same gallery starts at once. The player never
+     * stays on YouTube's end screen (suggestions of other videos): after the last one it closes back
+     * to the list of allowed videos.
      */
-    private void offerNextVideo(PlaybackSession captured) {
-        // The player never stays on YouTube's end screen (suggestions of other videos): it is replaced
-        // by our "next video" screen, or closed back to the list of allowed videos.
-        if (captured.profile == null || !(retainedLibrary instanceof VideoGallery) || !captured.profile.equals(activeProfile)) { closePlayer(); return; }
+    private void playNextVideo(PlaybackSession captured) {
+        // Closed meanwhile, or today's time is up and the limit screen is shown.
+        if (captured.generation != playbackGeneration || playerShell == null || root.getChildAt(0) != playerShell) return;
+        if (!inForeground || captured.profile == null || !captured.profile.equals(activeProfile)
+                || !(retainedLibrary instanceof VideoGallery)) { closePlayer(); return; }
         VideoGallery gallery = (VideoGallery) retainedLibrary;
         VideoStore.Video next = gallery.nextAfter(captured.video.id);
         while (next != null && !isVideoAllowed(captured.profile, next)) next = gallery.nextAfter(next.id);
         if (next == null) { closePlayer(); return; }
-        VideoStore.Video chosen = next;
-        LinearLayout screen = page();
-        screen.setGravity(Gravity.CENTER);
-        screen.setKeepScreenOn(true);
-        TextView heading = title(L.t("Další video", "Next video"), 30);
-        heading.setGravity(Gravity.CENTER);
-        TextView name = text(chosen.title.split("  •  ", 2)[0], 24, Color.WHITE);
-        name.setGravity(Gravity.CENTER);
-        TextView countdown = text("", 18, Color.LTGRAY);
-        countdown.setGravity(Gravity.CENTER);
-        Button now = bigButton(L.t("▶   Přehrát hned", "▶   Play now"), Color.rgb(230, 33, 23));
-        Button back = button(L.t("Zpět na videa", "Back to videos"), NAVY);
-        screen.addView(heading, wide());
-        screen.addView(name, wide());
-        screen.addView(countdown, wide());
-        LinearLayout.LayoutParams nowSize = new LinearLayout.LayoutParams(dp(360), dp(78));
-        nowSize.setMargins(0, dp(18), 0, dp(10));
-        screen.addView(now, nowSize);
-        screen.addView(back, new LinearLayout.LayoutParams(dp(360), dp(58)));
-        Runnable start = () -> {
-            if (captured.generation != playbackGeneration || root.getChildAt(0) != upNextScreen) return;
-            View library = retainedLibrary;
-            play(chosen, false);
-            if (library instanceof VideoGallery) ((VideoGallery) library).focusVideo(chosen.id);
-        };
-        now.setOnClickListener(v -> start.run());
-        back.setOnClickListener(v -> closePlayer());
-        int[] seconds = {8};
-        upNextCountdown = new Runnable() {
-            @Override public void run() {
-                if (root.getChildAt(0) != upNextScreen) return;
-                if (seconds[0] <= 0) { start.run(); return; }
-                countdown.setText(L.t("Spustí se za ", "Starts in ") + seconds[0] + " s");
-                seconds[0]--;
-                playbackHandler.postDelayed(this, 1000);
-            }
-        };
-        playbackHandler.removeCallbacks(progressPoll);
-        upNextScreen = screen;
-        render(screen);
-        now.requestFocus();
-        playbackHandler.post(upNextCountdown);
-    }
-
-    private void cancelUpNext() {
-        if (upNextCountdown != null) playbackHandler.removeCallbacks(upNextCountdown);
-        upNextCountdown = null;
-        upNextScreen = null;
+        play(next, false);
+        gallery.focusVideo(next.id);
     }
 
     /** Remote control while the player is on screen: OK pauses, arrows skip 10 s. */
@@ -1329,34 +1352,41 @@ public final class MainActivity extends Activity {
         } catch (java.io.IOException error) { throw new IllegalStateException("Missing player script", error); }
     }
 
-    private void captureProgress(boolean pause) {
+    private void captureProgress(boolean pause) { captureProgress(pause, null); }
+
+    /** Saves the position; {@code after} then runs even if there was nothing to save. */
+    private void captureProgress(boolean pause, Runnable after) {
         PlaybackSession captured = playbackSession;
         if (retainedPlayer == null || captured == null) return;
         retainedPlayer.evaluateJavascript("window.playbackSnapshot ? playbackSnapshot(" + pause + ") : null", value -> {
             if (isDestroyed() || captured.generation != playbackGeneration) return;
-            try {
-                JSONObject snapshot = new JSONObject(value);
-                if (!captured.video.id.equals(snapshot.optString("id"))
-                        || snapshot.optLong("session", -1) != captured.generation
-                        || !isVideoAllowed(captured.profile, captured.video)) return;
-                double position = snapshot.getDouble("position");
-                history.save(captured.profile, captured.video, position,
-                        snapshot.getDouble("duration"), snapshot.optBoolean("ended"));
-                if (captured.lastPosition >= 0) screenTime.addWatched(captured.profile, position - captured.lastPosition);
-                captured.lastPosition = position;
-                if (pause && captured.profile.equals(activeProfile)) refreshHistory();
-                long left = remaining(captured.profile);
-                if (!pause && left <= 0 && root.getChildAt(0) == playerShell) {
-                    // Today's time is up: stop the video and say goodbye for today.
-                    closePlayer();
-                    showLimitReached(captured.profile);
-                }
-            } catch (Exception ignored) { }
+            saveProgress(captured, value, pause);
+            if (after != null) after.run();
         });
     }
 
+    private void saveProgress(PlaybackSession captured, String value, boolean pause) {
+        try {
+            JSONObject snapshot = new JSONObject(value);
+            if (!captured.video.id.equals(snapshot.optString("id"))
+                    || snapshot.optLong("session", -1) != captured.generation
+                    || !isVideoAllowed(captured.profile, captured.video)) return;
+            double position = snapshot.getDouble("position");
+            history.save(captured.profile, captured.video, position,
+                    snapshot.getDouble("duration"), snapshot.optBoolean("ended"));
+            if (captured.lastPosition >= 0) screenTime.addWatched(captured.profile, position - captured.lastPosition);
+            captured.lastPosition = position;
+            if (pause && captured.profile.equals(activeProfile)) refreshHistory();
+            long left = remaining(captured.profile);
+            if (!pause && left <= 0 && root.getChildAt(0) == playerShell) {
+                // Today's time is up: stop the video and say goodbye for today.
+                closePlayer();
+                showLimitReached(captured.profile);
+            }
+        } catch (Exception ignored) { }
+    }
+
     private void closePlayer() {
-        cancelUpNext();
         if (webView == retainedPlayer && retainedPlayer != null) {
             playbackHandler.removeCallbacks(progressPoll);
             captureProgress(true);
@@ -1407,6 +1437,7 @@ public final class MainActivity extends Activity {
     /** The open tab (category) still exists after a change from elsewhere. */
     private boolean isFilterValid() {
         String filter = activeChannelFilter;
+        if (HISTORY_FILTER.equals(filter)) return store.repeatMode(activeProfile) == VideoStore.REPEAT_HIDE;
         if (filter == null || !filter.startsWith("category:")) return true;
         for (VideoStore.Category category : store.categories(activeProfile))
             if (filter.equals("category:" + category.id)) return true;
@@ -1420,9 +1451,9 @@ public final class MainActivity extends Activity {
     }
 
     @Override protected void onPause() {
+        inForeground = false;
         playbackHandler.removeCallbacks(progressPoll);
         playbackHandler.removeCallbacks(syncTick);
-        if (upNextCountdown != null) playbackHandler.removeCallbacks(upNextCountdown);
         if (webView == retainedPlayer) captureProgress(true);
         requestedVideo = null;
         if (webView != null) webView.onPause();
@@ -1431,6 +1462,7 @@ public final class MainActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        inForeground = true;
         if (webView != null) webView.onResume();
         LanService.start(this); // server běží, jen když je aplikace na TV zapnutá
         playbackHandler.removeCallbacks(syncTick);
@@ -1450,7 +1482,6 @@ public final class MainActivity extends Activity {
         playbackHandler.removeCallbacks(progressPoll);
         channelExecutor.shutdownNow();
         stopService(new android.content.Intent(this, LanService.class));
-        cancelUpNext();
         if (webView != null && webView != retainedPlayer) webView.destroy();
         if (retainedPlayer != null) retainedPlayer.destroy();
         retainedLibrary = null;
@@ -1731,8 +1762,8 @@ public final class MainActivity extends Activity {
                 L.t("Kolik minut denně smí každý profil koukat.", "How many minutes a day each profile may watch."), v -> chooseLimits());
         addRow(column, limits);
         addRow(column, settingRow(L.t("🔁   Opakování videí", "🔁   Repeating videos"),
-                L.t("Videa, která dítě dnes nebo včera dokoukalo: nechat, dát na konec, nebo skrýt.",
-                        "Videos the child finished today or yesterday: keep, move to the end, or hide."), v -> chooseRepeat()));
+                L.t("Dokoukaná videa: přesunout do Historie, dát na konec, nebo nechat v seznamu.",
+                        "Finished videos: move to History, put last, or keep in the list."), v -> chooseRepeat()));
         addRow(column, settingRow(L.t("🔒   Změnit PIN", "🔒   Change PIN"),
                 L.t("PIN chrání Správce, přidávání videí a odemknutí limitu.", "The PIN protects the parent area, adding videos and extra time."), v -> changePin()));
         return limits;
@@ -1805,13 +1836,13 @@ public final class MainActivity extends Activity {
                 L.t("Správce → Pravidla → Opakování videí, pak vyberte dítě a jeden ze tří režimů:\n"
                         + "🔁 Ukazovat vše – všechna videa jako dosud.\n"
                         + "⬇️ Zhlédnutá na konec – co dítě dnes nebo včera dokoukalo, je až na konci, ztlumené a s ✓.\n"
-                        + "🙈 Skrýt zhlédnutá – co dítě dnes nebo včera dokoukalo, se neukáže. Kdyby nezbylo nic, ukážou se všechna.\n"
-                        + "Za zhlédnuté se počítá video dokoukané do konce. Za dva dny se zase ukazuje normálně.",
+                        + "🕘 Přesunout do Historie (výchozí) – dokoukaná videa zmizí ze seznamu a jsou v záložce Historie. Tlačítko Obnovit je vrátí zpátky.\n"
+                        + "Za zhlédnuté se počítá video dokoukané do konce.",
                     "Parent area → Rules → Repeating videos, then pick a child and one of three modes:\n"
                         + "🔁 Show everything – all videos as before.\n"
                         + "⬇️ Watched ones last – what the child finished today or yesterday goes to the end, faded, with ✓.\n"
-                        + "🙈 Hide watched ones – what the child finished today or yesterday is hidden. If nothing were left, all are shown.\n"
-                        + "A video counts as watched when it was played to the end. Two days later it shows normally again."));
+                        + "🕘 Move to History (default) – finished videos leave the list and are in the History tab. Restore puts them back.\n"
+                        + "A video counts as watched when it was played to the end."));
         return guide;
     }
 
@@ -2156,7 +2187,7 @@ public final class MainActivity extends Activity {
     private static String repeatLabel(int mode) {
         switch (mode) {
             case VideoStore.REPEAT_LAST: return L.t("zhlédnutá na konec", "watched ones last");
-            case VideoStore.REPEAT_HIDE: return L.t("skrýt zhlédnutá", "hide watched ones");
+            case VideoStore.REPEAT_HIDE: return L.t("zhlédnutá do Historie", "watched ones to History");
             default: return L.t("ukazovat vše", "show everything");
         }
     }
@@ -2178,8 +2209,8 @@ public final class MainActivity extends Activity {
                 L.t("🔁  Ukazovat vše\nVšechna videa jako dosud.", "🔁  Show everything\nAll videos as before."),
                 L.t("⬇️  Zhlédnutá na konec\nDnes a včera dokoukaná videa jsou až na konci, ztlumená a s ✓.",
                         "⬇️  Watched ones last\nVideos finished today or yesterday go to the end, faded, with ✓."),
-                L.t("🙈  Skrýt zhlédnutá\nDnes a včera dokoukaná videa se neukážou. Když by nezbylo nic, ukážou se všechna.",
-                        "🙈  Hide watched ones\nVideos finished today or yesterday are hidden. If nothing were left, all are shown.")};
+                L.t("🕘  Přesunout do Historie\nDokoukaná videa zmizí ze seznamu. Jsou v záložce Historie, kde je jde obnovit.",
+                        "🕘  Move to History\nFinished videos leave the list. They are in the History tab, where they can be restored.")};
         new AlertDialog.Builder(this).setTitle(profile.emoji + "  " + profile.name)
                 .setSingleChoiceItems(options, store.repeatMode(profile.id), (dialog, which) -> {
                     store.setRepeatMode(profile.id, which);
