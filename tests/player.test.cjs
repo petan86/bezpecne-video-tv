@@ -116,4 +116,16 @@ function setup() {
   assert.equal(t.loads.length, loads, 'after the end a tapped suggestion does not play');
   assert.equal(t.cued.at(-1).videoId, '16LuvR2CARA', 'the allowed video is shown again, paused');
 }
+{
+  const t = setup(), calls = [];
+  t.context.BVPlayer = {ended: session => calls.push(session)};
+  t.context.selectVideo('16LuvR2CARA', 0, 7); t.ready(); t.ended();
+  assert.deepEqual(calls, [], 'nothing is reported before the video played');
+  t.playing(); t.ended();
+  assert.deepEqual(calls, [7], 'the app learns that this session ended');
+  t.context.selectVideo('anotherId01', 0, 8);
+  assert.equal(t.loads.at(-1).videoId, 'anotherId01', 'the next video loads at once');
+  t.playing(); t.ended();
+  assert.deepEqual(calls, [7, 8]);
+}
 console.log('Player tests passed: resume, duplicate initialization, identity, delayed ready, pause, session isolation, completion, smooth start, foreign videos blocked.');

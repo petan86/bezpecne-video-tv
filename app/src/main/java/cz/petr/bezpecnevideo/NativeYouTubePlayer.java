@@ -102,7 +102,6 @@ final class NativeYouTubePlayer extends FrameLayout {
     private long initialPositionMs;
     private boolean errorReported;
     private boolean endedReported;
-    private Runnable upNextTick;
     private static final long SEEK_STEP_MS = 10_000, SEEK_FAST_STEP_MS = 30_000;
     private static final long SEEK_FAST_AFTER_MS = 10_000, SEEK_REPEAT_MS = 300;
     /** When the current left/right hold started (0 = not holding), and when it last seeked. */
@@ -526,31 +525,6 @@ final class NativeYouTubePlayer extends FrameLayout {
     }
     void resumePlayback() { if (player != null) player.play(); }
 
-    /** Shows a countdown over the finished video, then runs {@code next}. Back (closing the player) cancels it. */
-    void showUpNext(String title, Runnable next) {
-        cancelUpNext();
-        setKeepScreenOn(true);
-        final int[] seconds = {5};
-        message.setBackgroundColor(Color.argb(200, 0, 0, 0));
-        message.setVisibility(VISIBLE);
-        upNextTick = new Runnable() {
-            @Override public void run() {
-                if (seconds[0] <= 0) { upNextTick = null; next.run(); return; }
-                message.setText("Další video za " + seconds[0] + " s:\n" + title + "\n\nZpět = ukončit");
-                seconds[0]--;
-                postDelayed(this, 1000);
-            }
-        };
-        upNextTick.run();
-    }
-
-    void cancelUpNext() {
-        if (upNextTick != null) {
-            removeCallbacks(upNextTick); upNextTick = null;
-            message.setVisibility(GONE); updateKeepScreenOn();
-        }
-    }
-
     /** OK always toggles playback. Arrow keys reveal the less frequently used settings. */
     @Override public boolean dispatchKeyEvent(android.view.KeyEvent event) {
         int code = event.getKeyCode();
@@ -604,7 +578,6 @@ final class NativeYouTubePlayer extends FrameLayout {
         long now = android.os.SystemClock.uptimeMillis();
         if (seekHoldStart == 0) {
             seekHoldStart = now;
-            cancelUpNext();
             // The hold is for seeking, so hide the tiles that the first press may have revealed.
             removeCallbacks(hideActions);
             actions.animate().cancel();
@@ -661,7 +634,6 @@ final class NativeYouTubePlayer extends FrameLayout {
         if (player != null) { player.release(); player = null; }
         setKeepScreenOn(false);
         removeCallbacks(hideActions);
-        cancelUpNext();
         loader.shutdownNow();
     }
     private long position() { return player == null ? initialPositionMs : player.getCurrentPosition(); }

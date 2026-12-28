@@ -64,6 +64,8 @@ public final class MainActivity extends Activity {
     private PlaybackSession playbackSession;
     private NativeYouTubePlayer nativePlayer;
     private long playbackGeneration;
+    /** False while the app is in the background: no next video may start then. */
+    private boolean inForeground;
     private final Runnable progressPoll = new Runnable() {
         @Override public void run() {
             if (nativePlayer != null && playbackSession != null) {
@@ -211,7 +213,8 @@ public final class MainActivity extends Activity {
         // With the YouTube player chosen, load it in the background now so the first video starts at once.
         if (prefersFallbackPlayer()) ensureFallbackPlayer();
         List<VideoStore.Video> videos = new ArrayList<>();
-        if (activeChannelFilter == null) videos.addAll(store.videos(activeProfile));
+        if (historyOpen()) videos.addAll(watchedVideos(activeProfile));
+        else if (activeChannelFilter == null) videos.addAll(store.videos(activeProfile));
         else if (activeChannelFilter.startsWith("category:")) {
             String categoryId = activeChannelFilter.substring("category:".length());
             for (VideoStore.Video video : store.videos(activeProfile))
@@ -231,6 +234,7 @@ public final class MainActivity extends Activity {
         content.addView(space(12));
         content.addView(categoryRow());
         content.addView(space(18));
+        if (historyOpen() && !videos.isEmpty()) content.addView(restoreAllButton());
         LinearLayout footer = new LinearLayout(this);
         footer.setOrientation(LinearLayout.VERTICAL);
         VideoGallery grid = new VideoGallery(this, content, footer, this::play, this::videoOptions);
@@ -240,6 +244,7 @@ public final class MainActivity extends Activity {
         content = footer;
         content.setTag(grid);
         grid.addVideos(videos, 0);
+        applyWatched(grid);
         refreshHistory();
         TextView loading = text("Načítám náhledy z povolených kanálů…", 17, Color.LTGRAY);
         loading.setPadding(0, dp(24), 0, dp(24));
@@ -277,7 +282,7 @@ public final class MainActivity extends Activity {
         }
         if (channelCount == 0) {
             content.removeView(loading);
-            if (videos.isEmpty()) {
+            if (videos.isEmpty() && !historyOpen()) {
                 TextView empty = text("Rodič zatím nepřidal žádné video.", 18, Color.LTGRAY);
                 empty.setGravity(Gravity.CENTER);
                 empty.setPadding(0, dp(70), 0, dp(70));
@@ -291,6 +296,52 @@ public final class MainActivity extends Activity {
         for (String[] channel : builtInChannels(profile))
             if (channel[0].equals(channelId)) return !store.isBuiltInRemoved(profile, channelId);
         return false;
+    }
+
+    /** The History tab: videos watched to the end, hidden from the list until they are restored. */
+    private static final String HISTORY_FILTER = "history";
+
+    private boolean historyOpen() { return HISTORY_FILTER.equals(activeChannelFilter); }
+
+    /** Still allowed videos the profile has watched to the end, the latest first. */
+    private List<VideoStore.Video> watchedVideos(String profile) {
+        Set<String> ids = new HashSet<>(), channels = new HashSet<>();
+        for (VideoStore.Video video : store.videos(profile)) ids.add(video.id);
+        for (VideoStore.Channel channel : store.channels(profile)) channels.add(channel.id);
+        List<VideoStore.Video> result = new ArrayList<>();
+        for (WatchHistory.Entry entry : history.entries(profile)) {
+            String channel = entry.video.channelId;
+            if (entry.watched && (ids.contains(entry.video.id) || channels.contains(channel)
+                    || channel != null && builtIn(profile, channel))) result.add(entry.video); // blocked ones: grid.hideWhen
+        }
+        return result;
+    }
+
+    private View restoreAllButton() {
+        Button all = button("↺   Obnovit všechna", NAVY);
+        all.setLayoutParams(new LinearLayout.LayoutParams(dp(300), dp(56)));
+        all.setOnClickListener(v -> new AlertDialog.Builder(this)
+                .setTitle("Obnovit všechna zhlédnutá videa?")
+                .setMessage("Historie se vyprázdní a videa budou zase v seznamu.")
+                .setPositiveButton("Obnovit", (dialog, which) -> {
+                    history.removeWatched(activeProfile);
+                    showLibrary();
+                })
+                .setNegativeButton("Zrušit", null).show());
+        return all;
+    }
+
+    /** What the gallery lists: only watched videos (History tab), or everything but them. */
+    private void applyWatched(VideoGallery grid) {
+        if (historyOpen()) {
+            grid.listTitle("Historie – už zhlédnutá videa");
+            grid.watchedOnly("Zatím tu nic není. Objeví se tu videa, která dokoukáš do konce.",
+                    "↺  Obnovit", video -> {
+                        history.remove(activeProfile, video.id);
+                        refreshHistory();
+                        Toast.makeText(this, "✓ Video je zpátky v seznamu", Toast.LENGTH_SHORT).show();
+                    });
+        } else grid.hideWatched("Všechna videa už jsi viděl(a). Najdeš je v záložce Historie.");
     }
 
     private boolean isChannelVisible(String channelId) {
@@ -312,7 +363,7 @@ public final class MainActivity extends Activity {
         List<WatchHistory.Entry> all = history.entries(activeProfile);
         List<WatchHistory.Entry> continuing = new ArrayList<>();
         for (WatchHistory.Entry entry : all) {
-            if (!entry.completed && isVideoAllowed(activeProfile, entry.video)
+            if (!entry.watched && isVideoAllowed(activeProfile, entry.video)
                     && isChannelVisible(entry.video.channelId)) continuing.add(entry);
         }
         currentGallery.history(all, continuing);
@@ -420,6 +471,7 @@ public final class MainActivity extends Activity {
         for (VideoStore.Channel channel : store.channels(activeProfile))
             if (!builtIn(activeProfile, channel.id)) // the same channel added by hand: one tab is enough
                 row.addView(categoryChip(channel.title, channel.id.equals(activeChannelFilter), channel.id));
+        row.addView(categoryChip("↺ Historie", historyOpen(), HISTORY_FILTER));
         return row;
     }
 
@@ -575,9 +627,8 @@ public final class MainActivity extends Activity {
             Toast.makeText(this, "Toto video už není povolené.", Toast.LENGTH_SHORT).show();
             return;
         }
-        if (fromBeginning && activeProfile != null) history.remove(activeProfile, video.id);
         // The parent's search preview has no profile: nothing is saved to any child's history.
-        WatchHistory.Entry saved = activeProfile == null ? null : history.find(activeProfile, video.id);
+        WatchHistory.Entry saved = activeProfile == null || fromBeginning ? null : history.find(activeProfile, video.id);
         playbackSession = new PlaybackSession(++playbackGeneration, activeProfile, video,
                 saved == null ? 0 : saved.resumeAt());
         retainedLibrary = root.getChildAt(0);
@@ -595,7 +646,8 @@ public final class MainActivity extends Activity {
                         showIframeFallback(captured, true);
                 }
                 @Override public void onEnded() {
-                    if (captured.generation == playbackGeneration && nativePlayer != null) offerNextVideo(captured);
+                    // Not from inside the player's own callback: the player is released here.
+                    playbackHandler.post(() -> { if (nativePlayer != null) playNextVideo(captured); });
                 }
                 });
         render(nativePlayer);
@@ -603,25 +655,27 @@ public final class MainActivity extends Activity {
         playbackHandler.postDelayed(progressPoll, 1000);
     }
 
-    /** After a video ends, count down and continue with the next allowed video from the same gallery. */
-    private void offerNextVideo(PlaybackSession captured) {
-        if (captured.profile == null || !(retainedLibrary instanceof VideoGallery) || !captured.profile.equals(activeProfile)) return;
+    /** After a video ends, the next allowed video from the same gallery starts at once (either player). */
+    private void playNextVideo(PlaybackSession captured) {
+        if (!inForeground || captured.generation != playbackGeneration || captured.profile == null
+                || !(retainedLibrary instanceof VideoGallery) || !captured.profile.equals(activeProfile)) return;
         VideoGallery gallery = (VideoGallery) retainedLibrary;
         VideoStore.Video next = gallery.nextAfter(captured.video.id);
         while (next != null && !isVideoAllowed(captured.profile, next)) next = gallery.nextAfter(next.id);
         if (next == null) return;
-        VideoStore.Video chosen = next;
-        String[] title = chosen.title.split("  •  ", 2);
-        nativePlayer.showUpNext(title[0], () -> {
-            if (captured.generation != playbackGeneration || nativePlayer == null) return;
-            View library = retainedLibrary;
-            playbackHandler.removeCallbacks(progressPoll);
+        playbackHandler.removeCallbacks(progressPoll);
+        if (nativePlayer != null) {
             nativePlayer.release(); // saves the finished video as watched
             nativePlayer = null;
-            play(chosen, false);
-            retainedLibrary = library; // return to the gallery, not to the previous player
-            if (library instanceof VideoGallery) ((VideoGallery) library).focusVideo(chosen.id);
-        });
+        } else if (webView != null) {
+            // The next video may use the native player again, so put the YouTube one away.
+            webView.onPause();
+            if (webView.getParent() instanceof ViewGroup) ((ViewGroup) webView.getParent()).removeView(webView);
+            webView = null;
+        }
+        play(next, false);
+        retainedLibrary = gallery; // return to the gallery, not to the previous player
+        gallery.focusVideo(next.id);
     }
 
     /** Parent's choice in Správce: always play in the YouTube (IFrame) player instead of the native one. */
@@ -638,6 +692,7 @@ public final class MainActivity extends Activity {
     private void ensureFallbackPlayer() {
         if (retainedPlayer != null) return;
         retainedPlayer = configuredWebView();
+        retainedPlayer.addJavascriptInterface(new PlayerBridge(), "BVPlayer");
         retainedPlayer.setWebViewClient(new WebViewClient() {
             @Override public void onPageFinished(WebView view, String url) { syncPlayer(); }
             // The player page never leaves: a tap on the YouTube logo, a title or a suggestion
@@ -756,21 +811,40 @@ public final class MainActivity extends Activity {
         } catch (java.io.IOException error) { throw new IllegalStateException("Missing player script", error); }
     }
 
-    private void captureProgress(boolean pause) {
+    /** Calls from player.js; they may arrive on any thread and for an old session. */
+    private final class PlayerBridge {
+        @android.webkit.JavascriptInterface public void ended(long session) {
+            runOnUiThread(() -> {
+                PlaybackSession captured = playbackSession;
+                if (captured != null && captured.generation == session && nativePlayer == null && webView == retainedPlayer)
+                    captureProgress(false, () -> playNextVideo(captured)); // first save it as watched
+            });
+        }
+    }
+
+    private void captureProgress(boolean pause) { captureProgress(pause, null); }
+
+    /** Saves the position; {@code after} then runs even if there was nothing to save. */
+    private void captureProgress(boolean pause, Runnable after) {
         PlaybackSession captured = playbackSession;
         if (retainedPlayer == null || captured == null) return;
         retainedPlayer.evaluateJavascript("window.playbackSnapshot ? playbackSnapshot(" + pause + ") : null", value -> {
             if (isDestroyed() || captured.generation != playbackGeneration) return;
-            try {
-                JSONObject snapshot = new JSONObject(value);
-                if (!captured.video.id.equals(snapshot.optString("id"))
-                        || snapshot.optLong("session", -1) != captured.generation
-                        || !isVideoAllowed(captured.profile, captured.video)) return;
-                history.save(captured.profile, captured.video, snapshot.getDouble("position"),
-                        snapshot.getDouble("duration"), snapshot.optBoolean("ended"));
-                if (pause && captured.profile.equals(activeProfile)) refreshHistory();
-            } catch (Exception ignored) { }
+            saveProgress(captured, value, pause);
+            if (after != null) after.run();
         });
+    }
+
+    private void saveProgress(PlaybackSession captured, String value, boolean pause) {
+        try {
+            JSONObject snapshot = new JSONObject(value);
+            if (!captured.video.id.equals(snapshot.optString("id"))
+                    || snapshot.optLong("session", -1) != captured.generation
+                    || !isVideoAllowed(captured.profile, captured.video)) return;
+            history.save(captured.profile, captured.video, snapshot.getDouble("position"),
+                    snapshot.getDouble("duration"), snapshot.optBoolean("ended"));
+            if (pause && captured.profile.equals(activeProfile)) refreshHistory();
+        } catch (Exception ignored) { }
     }
 
     private void closePlayer() {
@@ -807,9 +881,10 @@ public final class MainActivity extends Activity {
     }
 
     @Override protected void onPause() {
+        inForeground = false;
         playbackHandler.removeCallbacks(progressPoll);
         playbackHandler.removeCallbacks(periodicSync);
-        if (nativePlayer != null) { nativePlayer.cancelUpNext(); nativePlayer.reportProgress(true); }
+        if (nativePlayer != null) nativePlayer.reportProgress(true);
         if (webView == retainedPlayer) captureProgress(true);
         requestedVideo = null;
         if (webView != null) webView.onPause();
@@ -818,6 +893,7 @@ public final class MainActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        inForeground = true;
         if (nativePlayer != null) {
             nativePlayer.resumePlayback();
             playbackHandler.removeCallbacks(progressPoll);
@@ -878,7 +954,7 @@ public final class MainActivity extends Activity {
     /** The open tab (category or channel) still exists after a change from elsewhere. */
     private boolean isFilterValid() {
         String filter = activeChannelFilter;
-        if (filter == null || OTHER_FILTER.equals(filter)) return true;
+        if (filter == null || OTHER_FILTER.equals(filter) || HISTORY_FILTER.equals(filter)) return true;
         if (filter.startsWith("category:")) {
             for (VideoStore.Category category : store.categories(activeProfile))
                 if (filter.equals("category:" + category.id)) return true;

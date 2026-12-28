@@ -147,7 +147,10 @@ function onYouTubeIframeAPIReady() {
                 if (event.data === 1) { played = true; finished = false; }
                 if (event.data === 1) bufferingSince = 0;
                 if (event.data === 3 && !bufferingSince) bufferingSince = Date.now();
-                if (event.data === 0 && played) finished = true;
+                if (event.data === 0 && played) {
+                    finished = true;
+                    if (typeof BVPlayer !== 'undefined') BVPlayer.ended(session);
+                }
                 if (event.data === 1 && !primed) {
                     // First frame of a fresh load: hold it until enough is buffered ahead.
                     primed = true;

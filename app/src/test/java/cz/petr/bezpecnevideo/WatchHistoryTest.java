@@ -62,15 +62,33 @@ public class WatchHistoryTest {
         assertNull(history.find("matysek", video.id));
         assertNotNull(history.find("filipek", video.id));
     }
+    @Test public void watchedStaysWatchedUntilRestored() {
+        SharedPreferences prefs = memoryPrefs();
+        WatchHistory history = new WatchHistory(prefs);
+        VideoStore.Video other = new VideoStore.Video("anotherId01", "Other");
+        history.save("matysek", other, 100, 600, false);
+        assertFalse(history.find("matysek", other.id).watched);
+        history.save("matysek", video, 600, 600, true);
+        history.save("matysek", video, 50, 600, false); // plays it again from the History tab
+        WatchHistory reopened = new WatchHistory(prefs);
+        assertTrue(reopened.find("matysek", video.id).watched);
+        assertEquals(48, reopened.find("matysek", video.id).resumeAt(), 0);
+        reopened.removeWatched("matysek");
+        assertNull(reopened.find("matysek", video.id));
+        assertNotNull("unfinished videos stay", reopened.find("matysek", other.id));
+    }
+    @Test public void historyFromOlderVersionsCountsFinishedAsWatched() {
+        assertTrue(WatchHistory.decode("[{\"id\":\"16LuvR2CARA\",\"position\":600,\"duration\":600,\"title\":\"x\",\"completed\":true}]").get(0).watched);
+    }
     @Test public void corruptEntriesAreIgnored() {
         assertTrue(WatchHistory.decode("broken").isEmpty());
         assertTrue(WatchHistory.decode("[{\"id\":\"16LuvR2CARA\",\"position\":-3,\"duration\":600,\"title\":\"x\"}]").isEmpty());
     }
     @Test public void historyIsBoundedAndMostRecentFirst() {
         WatchHistory history = new WatchHistory(memoryPrefs());
-        for (int i = 0; i < 120; i++) history.save("matysek",
+        for (int i = 0; i < WatchHistory.LIMIT + 20; i++) history.save("matysek",
                 new VideoStore.Video(String.format(java.util.Locale.ROOT, "%011d", i), "Test"), 30, 600, false);
-        assertEquals(100, history.entries("matysek").size());
-        assertEquals("00000000119", history.entries("matysek").get(0).video.id);
+        assertEquals(WatchHistory.LIMIT, history.entries("matysek").size());
+        assertEquals("00000000519", history.entries("matysek").get(0).video.id);
     }
 }

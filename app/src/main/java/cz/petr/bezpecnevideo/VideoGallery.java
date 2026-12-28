@@ -52,6 +52,25 @@ final class VideoGallery extends RecyclerView {
         rebuild();
     }
 
+    /** Watched videos are left out of the list / are the only ones listed (the History tab). */
+    private boolean hideWatched, watchedOnly;
+    private Consumer<VideoStore.Video> restore;
+    private String restoreLabel = "", emptyTitle;
+
+    /** The normal list without watched videos; {@code allWatched} is the heading when none is left. */
+    void hideWatched(String allWatched) { hideWatched = true; emptyTitle = allWatched; rebuild(); }
+
+    /** The History tab: only watched videos, each with a button that puts it back in the list. */
+    void watchedOnly(String nothingYet, String label, Consumer<VideoStore.Video> action) {
+        watchedOnly = true; emptyTitle = nothingYet; restoreLabel = label; restore = action; rebuild();
+    }
+
+    private boolean visible(VideoStore.Video video) {
+        WatchHistory.Entry entry = progress.get(video.id);
+        boolean watched = entry != null && entry.watched;
+        return watchedOnly ? watched : !(hideWatched && watched);
+    }
+
     void addVideos(List<VideoStore.Video> additions, int priority) {
         for (VideoStore.Video video : additions) {
             if (hidden.test(video)) continue;
@@ -88,12 +107,22 @@ final class VideoGallery extends RecyclerView {
 
     /** The video that follows {@code id} in the main gallery list, or null if it is the last / not listed. */
     VideoStore.Video nextAfter(String id) {
-        for (int i = 0; i < videos.size() - 1; i++)
-            if (videos.get(i).video.id.equals(id)) return videos.get(i + 1).video;
+        boolean found = false;
+        for (Item item : videos) {
+            if (found && visible(item.video)) return item.video;
+            if (item.video.id.equals(id)) found = true;
+        }
         return null;
     }
 
     void focusVideo(String id) {
+        boolean listed = false;
+        for (Row row : rows) if (row.key.equals("video:" + id)) { listed = true; break; }
+        if (!listed) {
+            // Just watched, so no longer listed: focus the one that took its place.
+            VideoStore.Video next = nextAfter(id);
+            if (next != null) id = next.id;
+        }
         focusKey = "video:" + id;
         for (int i = 0; i < rows.size(); i++) if (focusKey.equals(rows.get(i).key)) {
             scrollToPosition(i);
@@ -116,8 +145,12 @@ final class VideoGallery extends RecyclerView {
                 next.add(new Row("continue:" + entry.video.id, entry.video,
                         "Pokračovat od " + time(entry.position), entry));
         }
-        next.add(new Row("allTitle", null, listTitle, null));
+        boolean any = false;
+        for (Item item : videos) if (visible(item.video)) { any = true; break; }
+        boolean empty = !any && emptyTitle != null && (watchedOnly || !videos.isEmpty());
+        next.add(new Row("allTitle", null, empty ? emptyTitle : listTitle, null));
         for (Item item : videos) {
+            if (!visible(item.video)) continue;
             WatchHistory.Entry entry = progress.get(item.video.id);
             String[] title = item.video.title.split("  •  ", 2);
             String subtitle = entry == null ? (title.length > 1 ? title[1] : "")
@@ -155,7 +188,7 @@ final class VideoGallery extends RecyclerView {
             Row row = rows.get(position);
             if (row.key.equals("header")) return 0;
             if (row.key.equals("footer")) return 1;
-            return row.video == null ? 2 : 3;
+            return row.video == null ? 2 : watchedOnly ? 4 : 3;
         }
         @Override public Holder onCreateViewHolder(ViewGroup parent, int type) {
             if (type == 0 || type == 1) {
@@ -178,10 +211,20 @@ final class VideoGallery extends RecyclerView {
             card.setPadding(dp(7), dp(7), dp(7), dp(8));
             RecyclerView.LayoutParams params = new RecyclerView.LayoutParams(-1, -2);
             params.setMargins(dp(7), dp(7), dp(7), dp(12));
-            card.setLayoutParams(params);
+            if (type == 3) card.setLayoutParams(params);
             card.setFocusable(true);
             card.setClickable(true);
-            Holder holder = new Holder(card);
+            Holder holder;
+            if (type == 4) {
+                // The button is next to the card, not inside it, so the remote can reach both.
+                LinearLayout both = new LinearLayout(getContext());
+                both.setOrientation(LinearLayout.VERTICAL);
+                both.setLayoutParams(params);
+                both.addView(card, new LinearLayout.LayoutParams(-1, -2));
+                holder = new Holder(both);
+                both.addView(restoreButton(holder), new LinearLayout.LayoutParams(-1, dp(46)));
+            } else holder = new Holder(card);
+            holder.card = card;
             holder.image = new ImageView(getContext());
             holder.image.setScaleType(ImageView.ScaleType.CENTER_CROP);
             holder.image.setBackgroundColor(Color.rgb(45, 47, 52));
@@ -219,9 +262,9 @@ final class VideoGallery extends RecyclerView {
             holder.subtitle.setText(row.subtitle);
             holder.bar.setProgress(row.percent);
             holder.bar.setVisibility(row.percent > 0 ? View.VISIBLE : View.INVISIBLE);
-            holder.itemView.setContentDescription(holder.title.getText() + ". " + row.subtitle);
-            holder.itemView.setBackgroundColor(holder.itemView.hasFocus() ? Color.rgb(92, 61, 10) : Color.rgb(28, 31, 38));
-            if (!holder.itemView.hasFocus()) { holder.itemView.setScaleX(1); holder.itemView.setScaleY(1); }
+            holder.card.setContentDescription(holder.title.getText() + ". " + row.subtitle);
+            holder.card.setBackgroundColor(holder.card.hasFocus() ? Color.rgb(92, 61, 10) : Color.rgb(28, 31, 38));
+            if (!holder.card.hasFocus()) { holder.card.setScaleX(1); holder.card.setScaleY(1); }
             if (row.key.equals(focusKey)) holder.itemView.post(() -> {
                 if (row.key.equals(focusKey)) { holder.itemView.requestFocus(); focusKey = null; }
             });
@@ -230,6 +273,20 @@ final class VideoGallery extends RecyclerView {
             if (holder.image != null) ThumbnailLoader.clear(holder.image);
             holder.video = null;
         }
+    }
+
+    private TextView restoreButton(Holder holder) {
+        TextView button = label(16);
+        button.setText(restoreLabel);
+        button.setGravity(android.view.Gravity.CENTER);
+        button.setTypeface(null, Typeface.BOLD);
+        button.setBackgroundColor(Color.rgb(48, 50, 57));
+        button.setFocusable(true);
+        button.setClickable(true);
+        button.setOnFocusChangeListener((v, focused) ->
+                v.setBackgroundColor(focused ? Color.rgb(200, 120, 0) : Color.rgb(48, 50, 57)));
+        button.setOnClickListener(v -> { if (holder.video != null && restore != null) restore.accept(holder.video); });
+        return button;
     }
 
     private TextView label(int size) {
@@ -242,7 +299,7 @@ final class VideoGallery extends RecyclerView {
                 : String.format(java.util.Locale.ROOT, "%d:%02d", total / 60, total % 60);
     }
     private static final class Holder extends ViewHolder {
-        ImageView image; TextView title, subtitle; ProgressBar bar; VideoStore.Video video;
+        View card; ImageView image; TextView title, subtitle; ProgressBar bar; VideoStore.Video video;
         Holder(View view) { super(view); }
     }
     private static final class Item {
