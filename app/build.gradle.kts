@@ -10,8 +10,8 @@ android {
         applicationId = "cz.petr.bezpecnevideo"
         minSdk = 26
         targetSdk = 36
-        versionCode = 51
-        versionName = "0.4.12"
+        versionCode = 52
+        versionName = "0.4.13"
     }
 
     buildTypes {
