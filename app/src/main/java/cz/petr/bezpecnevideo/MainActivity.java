@@ -693,6 +693,7 @@ public final class MainActivity extends Activity {
         if (retainedPlayer != null) return;
         retainedPlayer = configuredWebView();
         retainedPlayer.addJavascriptInterface(new PlayerBridge(), "BVPlayer");
+        preferCzechAudio(retainedPlayer);
         retainedPlayer.setWebViewClient(new WebViewClient() {
             @Override public void onPageFinished(WebView view, String url) { syncPlayer(); }
             // The player page never leaves: a tap on the YouTube logo, a title or a suggestion
@@ -802,8 +803,17 @@ public final class MainActivity extends Activity {
         return super.dispatchKeyEvent(event);
     }
 
-    private String playerScript() {
-        try (BufferedReader reader = new BufferedReader(new InputStreamReader(getAssets().open("player.js"), "UTF-8"))) {
+    /** Videos with a Czech sound track play in Czech; the embedded player itself always takes the original. */
+    private void preferCzechAudio(WebView view) {
+        if (!androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT)) return;
+        androidx.webkit.WebViewCompat.addDocumentStartJavaScript(view, assetScript("czech-audio.js"),
+                java.util.Collections.singleton("https://www.youtube.com"));
+    }
+
+    private String playerScript() { return assetScript("player.js"); }
+
+    private String assetScript(String file) {
+        try (BufferedReader reader = new BufferedReader(new InputStreamReader(getAssets().open(file), "UTF-8"))) {
             StringBuilder script = new StringBuilder();
             String line;
             while ((line = reader.readLine()) != null) script.append(line).append('\n');
